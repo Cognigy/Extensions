@@ -2,6 +2,11 @@ import { createNodeDescriptor, INodeFunctionBaseParams } from "@cognigy/extensio
 import axios from "axios";
 import { buildInboundUrl } from "../helpers/buildInboundUrl";
 
+// Cognigy stops an Extension Node after 20 seconds by default (configurable on premises). Stay just below
+// that limit, so that a webhook which accepts the connection but never answers ends in the catch block
+// below and the Flow continues on the "Failed" child. The Kofax Extension uses the same 19 second default.
+const REQUEST_TIMEOUT_MS = 19000;
+
 export interface IStartProcessParams extends INodeFunctionBaseParams {
 	config: {
 		connection: {
@@ -88,7 +93,7 @@ export const startProcessNode = createNodeDescriptor({
 			type: "json",
 			defaultValue: JSON.stringify(defaultData, null, 2),
 			description: {
-				default: "The process variables that are sent to Camunda in the data property of the payload"
+				default: "The business data that is sent to Camunda in the data property of the payload"
 			},
 			params: {
 				required: true
@@ -204,7 +209,8 @@ export const startProcessNode = createNodeDescriptor({
 					"Content-Type": "application/json",
 					"Authorization": `Bearer ${bearerToken}`
 				},
-				data: payload
+				data: payload,
+				timeout: REQUEST_TIMEOUT_MS
 			});
 
 			const onStartedChild = childConfigs.find(child => child.type === "onProcessStarted");

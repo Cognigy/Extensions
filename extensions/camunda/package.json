@@ -1,7 +1,7 @@
 {
 	"name": "camunda",
 	"version": "4.0.0",
-	"description": "Starts a Camunda 8 SaaS process from a conversation through the HTTP Webhook connector",
+	"description": "Starts a Camunda 8 process from a conversation through the HTTP Webhook connector",
 	"main": "build/module.js",
 	"scripts": {
 		"transpile": "tsc -p .",

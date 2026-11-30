@@ -1,20 +1,23 @@
 import { createNodeDescriptor, INodeFunctionBaseParams } from "@cognigy/extension-tools";
 import axios from "axios";
+import { ICamundaConnection } from "../connections/camundaConnection";
 import { buildInboundUrl } from "../helpers/buildInboundUrl";
+import { cleanApiKey } from "../helpers/cleanApiKey";
 
 // Cognigy stops an Extension Node after 20 seconds by default (configurable on premises). Stay just below
 // that limit, so that a webhook which accepts the connection but never answers ends in the catch block
 // below and the Flow continues on the "Failed" child. The Kofax Extension uses the same 19 second default.
 const REQUEST_TIMEOUT_MS = 19000;
 
+// The response is stored in the Input or Context object. Camunda answers with a few bytes, so a much larger
+// response (also one that is inflated from a small compressed one) is an error.
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
 export interface IStartProcessParams extends INodeFunctionBaseParams {
 	config: {
-		connection: {
-			bearerToken: string;
-			region: string;
-			clusterId: string;
-			inboundId: string;
-		};
+		// Required in the editor, but not enforced at runtime: a Node without a selected Connection has none.
+		connection?: ICamundaConnection;
+		webhookId: string;
 		text: string;
 		data: object | string;
 		storeLocation: string;
@@ -71,6 +74,19 @@ export const startProcessNode = createNodeDescriptor({
 			type: "connection",
 			params: {
 				connectionType: "camunda",
+				required: true
+			}
+		},
+		{
+			key: "webhookId",
+			label: {
+				default: "Webhook ID"
+			},
+			type: "cognigyText",
+			description: {
+				default: "The Webhook ID of the BPMN start event in Camunda, i.e. the last part of the webhook URL after /inbound/. Use a fixed value, not text from the user"
+			},
+			params: {
 				required: true
 			}
 		},
@@ -165,6 +181,7 @@ export const startProcessNode = createNodeDescriptor({
 	],
 	form: [
 		{ type: "field", key: "connection" },
+		{ type: "field", key: "webhookId" },
 		{ type: "field", key: "text" },
 		{ type: "field", key: "data" },
 		{ type: "section", key: "storage" }
@@ -180,8 +197,9 @@ export const startProcessNode = createNodeDescriptor({
 	},
 	function: async ({ cognigy, config, childConfigs }: IStartProcessParams) => {
 		const { api, input } = cognigy;
-		const { connection, text, data, storeLocation, inputKey, contextKey } = config;
-		const { bearerToken, region, clusterId, inboundId } = connection;
+		const { connection, webhookId, text, data, storeLocation, inputKey, contextKey } = config;
+		// Without a Connection there is no object to read, so the missing values are reported below.
+		const { baseUrl, apiKey } = (connection || {}) as Partial<ICamundaConnection>;
 
 		const storeResult = (result: object): void => {
 			if (storeLocation === "context") {
@@ -201,16 +219,23 @@ export const startProcessNode = createNodeDescriptor({
 				URLToken: input.URLToken
 			};
 
+			const url = buildInboundUrl(baseUrl, webhookId);
+			const key = cleanApiKey(apiKey);
+
 			const response = await axios({
 				method: "post",
-				url: buildInboundUrl(region, clusterId, inboundId),
+				url,
 				headers: {
 					"Accept": "application/json",
 					"Content-Type": "application/json",
-					"Authorization": `Bearer ${bearerToken}`
+					"Authorization": `Bearer ${key}`
 				},
 				data: payload,
-				timeout: REQUEST_TIMEOUT_MS
+				timeout: REQUEST_TIMEOUT_MS,
+				// The host is whatever the Connection says, so a redirect is not followed: a 307 or 308 would send
+				// the payload to the address in the Location header, and a 301 or 302 would turn the POST into a GET.
+				maxRedirects: 0,
+				maxContentLength: MAX_RESPONSE_BYTES
 			});
 
 			const onStartedChild = childConfigs.find(child => child.type === "onProcessStarted");

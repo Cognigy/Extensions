@@ -35,8 +35,7 @@ export const getTicketNode = createNodeDescriptor({
 			},
 			type: "connection",
 			params: {
-				connectionType: "zendesk-oauth2",
-				required: true
+				connectionType: "zendesk-oauth2"
 			}
 		},
 		{

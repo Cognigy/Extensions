@@ -1,0 +1,14 @@
+# Snyk (https://snyk.io) policy file
+version: v1.25.0
+ignore:
+  SNYK-JS-PARSE5-22742152:
+    - "*":
+        reason: "Not reachable: parse5 is only loaded by jsdom, which this extension never imports (src uses fetch + JSON only); fix needs jsdom 27 (major)."
+        expires: 2027-03-04T00:00:00.000Z
+        created: 2026-12-04T00:00:00.000Z
+  SNYK-JS-LANGCHAINCORE-15268429:
+    - "*":
+        reason: "Not reachable: SSRF is in RecursiveUrlLoader (@langchain/community), which is not installed or imported; fix needs @langchain/core 1.x, a langchain major bump."
+        expires: 2027-03-04T00:00:00.000Z
+        created: 2026-12-04T00:00:00.000Z
+patch: {}

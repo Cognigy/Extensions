@@ -29,19 +29,77 @@ export interface ISalesforceClient {
     };
 }
 
+/**
+ * Turns a failed token request into a message that says why, using Salesforce's own
+ * `error` and `error_description`. A bare "Request failed with status code 400" tells
+ * nobody whether the Instance URL, the Connected App or the key and secret is wrong.
+ * The key and secret are never included.
+ */
+export const describeAuthenticationError = (error: unknown, instanceUrl: string): string => {
+    const err = error as { response?: { status?: number; data?: any }; message?: string; code?: string };
+    const status = err?.response?.status;
+    const data = err?.response?.data;
+    let detail: string;
+    if (data && typeof data === "object" && (data.error || data.error_description)) {
+        detail = [data.error, data.error_description].filter(Boolean).join(": ");
+    } else if (typeof data === "string" && data.trim()) {
+        detail = data.replace(/\s+/g, " ").trim().slice(0, 300);
+    } else {
+        detail = err?.message ?? String(error);
+    }
+    const where = status ? `HTTP ${status}` : (err?.code ?? "no response");
+    return `Salesforce authentication failed (${where}) at ${instanceUrl}/services/oauth2/token: ${detail}. ` +
+        "Check that the Instance URL is your My Domain URL without a trailing slash (https://<domain>.my.salesforce.com), " +
+        "that the Connected App has Client Credentials Flow enabled with a Run As user, and that the consumer key and secret are correct.";
+};
+
+/**
+ * Turns whatever was pasted as the Instance URL into the My Domain origin that the
+ * token endpoint needs. People copy the URL from the browser, so it often carries the
+ * Setup domain (my.salesforce-setup.com), the Lightning domain (lightning.force.com),
+ * a path or a trailing slash. All of those are fixed here. A Cognigy URL (for example
+ * an Endpoint URL entered by mistake) is rejected with a clear message.
+ */
+export const normalizeInstanceUrl = (raw: string): string => {
+    let value = String(raw ?? "").trim();
+    if (!value) throw new Error("The Salesforce Instance URL is empty. Use your My Domain URL, e.g. https://<domain>.my.salesforce.com");
+    if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+    let host: string;
+    try {
+        host = new URL(value).hostname.toLowerCase();
+    } catch {
+        throw new Error(`The Salesforce Instance URL "${raw}" is not a valid URL. Use your My Domain URL, e.g. https://<domain>.my.salesforce.com`);
+    }
+    if (/cognigy|nicecxone\.com$|niceincontact\.com$/.test(host)) {
+        throw new Error(`The Instance URL "${raw}" is a Cognigy or CXone address, not Salesforce. Use your Salesforce My Domain URL, e.g. https://<domain>.my.salesforce.com (Salesforce Setup > My Domain). The Connected App Callback URL is not used by this extension.`);
+    }
+    host = host
+        .replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
+        .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
+        .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
+    return `https://${host}`;
+};
+
 export const authenticate = async (oauthConnection: IConnection["oauthConnection"], apiVersion: string = "62.0"): Promise<ISalesforceClient> => {
 
-    const { consumerKey, consumerSecret, instanceUrl } = oauthConnection;
+    const { consumerKey, consumerSecret } = oauthConnection;
+    const instanceUrl = normalizeInstanceUrl(oauthConnection.instanceUrl);
 
     const salesforceAPIVersion: string = apiVersion !== "62.0" ? apiVersion : "62.0";
 
     const data = `grant_type=client_credentials&client_id=${encodeURIComponent(consumerKey)}&client_secret=${encodeURIComponent(consumerSecret)}`;
 
-    const authResponse = await axios.post(`${instanceUrl}/services/oauth2/token`, data, {
-        headers: {
-            "Content-Type": "application/x-www-form-urlencoded"
-        }
-    });
+    let authResponse;
+    try {
+        authResponse = await axios.post(`${instanceUrl}/services/oauth2/token`, data, {
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
+        });
+    } catch (error) {
+        throw new Error(describeAuthenticationError(error, instanceUrl));
+    }
 
     const accessToken = authResponse?.data?.access_token;
 
@@ -133,4 +191,4 @@ export const authenticate = async (oauthConnection: IConnection["oauthConnection
         query,
         sobject
     };
-}
+};

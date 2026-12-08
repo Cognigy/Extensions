@@ -95,5 +95,11 @@ export function extractS3KeyFromCognigyUrl(url: string): string {
     const segments = new URL(url).pathname.split("/").filter(Boolean);
     const last = segments[segments.length - 1];
     if (!last) throw new Error(`No file name found in "${url}"`);
-    return decodeURIComponent(last);
+    const key = decodeURIComponent(last);
+    // Uploaded files are single keys. A decoded "/", "\" or ".." would let a crafted URL
+    // reach other objects in the bucket, so it is refused.
+    if (/[\/\\]/.test(key) || key.includes("..")) {
+        throw new Error(`The file key in "${url}" is not a single file name`);
+    }
+    return key;
 }

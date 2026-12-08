@@ -69,7 +69,20 @@ export const searchContactNode = createNodeDescriptor({
                 dependencies: ["oauthConnection"],
                 resolverFunction: async ({ api, config }) => {
                     try {
-                        const { consumerKey, consumerSecret, instanceUrl }: ISearchContactParams["config"]["oauthConnection"] = config.oauthConnection;
+                        const { consumerKey, consumerSecret, instanceUrl: rawInstanceUrl }: ISearchContactParams["config"]["oauthConnection"] = config.oauthConnection;
+                        // Resolvers run in isolation, so the URL is normalised here the same way as in authenticate()
+                        let instanceUrl = String(rawInstanceUrl ?? "").trim();
+                        if (!/^https?:\/\//i.test(instanceUrl)) instanceUrl = `https://${instanceUrl}`;
+                        try {
+                            const host = new URL(instanceUrl).hostname.toLowerCase()
+                                .replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
+                                .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                                .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
+                                .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
+                            instanceUrl = `https://${host}`;
+                        } catch {
+                            // Keep it as entered: the token request then reports the problem
+                        }
 
                         // Step 1: Authenticate with Salesforce using OAuth2
                         const data = `grant_type=client_credentials&client_id=${encodeURIComponent(consumerKey)}&client_secret=${encodeURIComponent(consumerSecret)}`;
@@ -223,7 +236,8 @@ export const searchContactNode = createNodeDescriptor({
             // Note: LIMIT 1 is used here because only one record is ever stored (records[0]).
             // sobject.retrieve() is used in Step 2 to return all standard and custom fields
             // without requiring the "View All Data" permission that FIELDS(All) demands.
-            const soql: string = `SELECT Id FROM Contact WHERE ${contactField} = '${escapedValue}' ORDER BY CreatedDate DESC LIMIT 1`;
+            // LIKE as in earlier versions, so values with % or _ wildcards (e.g. %@example.com) keep working
+            const soql: string = `SELECT Id FROM Contact WHERE ${contactField} LIKE '${escapedValue}' ORDER BY CreatedDate DESC LIMIT 1`;
             const result = await salesforceConnection.query(soql);
 
             if (result.records.length === 0) {

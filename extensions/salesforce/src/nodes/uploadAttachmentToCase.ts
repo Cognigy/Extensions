@@ -235,8 +235,19 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
 
         const maxBytes = Math.max(Number(maxFileSizeMB) || 10, 0.1) * 1024 * 1024;
 
-        for (const attachment of attachmentList) {
-            const { name, url } = attachment;
+        for (const attachment of attachmentList as unknown[]) {
+            // Check each entry before using it, so one bad entry doesn't stop the others
+            const entry = (attachment && typeof attachment === "object") ? attachment as Partial<IAttachment> : undefined;
+            if (!entry || typeof entry.name !== "string" || !entry.name.trim() || typeof entry.url !== "string" || !entry.url.trim()) {
+                errors.push({
+                    name: entry && typeof entry.name === "string" ? entry.name : "unknown",
+                    success: false,
+                    error: "Invalid attachment entry: expected { name, url, type } with text values"
+                });
+                continue;
+            }
+            const name = entry.name;
+            const url = entry.url;
 
             // Validate file extension
             const ext = name?.split(".").pop()?.toLowerCase();

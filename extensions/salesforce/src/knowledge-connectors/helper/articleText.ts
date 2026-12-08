@@ -118,6 +118,14 @@ export function htmlFieldToMarkdown(html: string, fieldDepth: number = 2): strin
         .replace(/<\/p\s*>/gi, "\n\n").replace(tag("p"), "\n\n")
         .replace(/<\/div\s*>/gi, "\n").replace(tag("div"), "\n")
         .replace(/<br\s*\/?>/gi, "\n")
+        // Links keep their destination: <a href="https://x">here</a> becomes [here](https://x)
+        .replace(/<a\s[^>]*?href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi, (_: string, __: string, href: string, inner: string) => {
+            const label = stripInner(inner);
+            const target = href.trim();
+            if (!/^(https?:|mailto:|tel:)/i.test(target)) return label;
+            if (!label || label === target) return target;
+            return `[${label}](${target})`;
+        })
         .replace(pair("a"), "$2")
         .replace(/<[^>]+>/g, "");
 
@@ -220,8 +228,10 @@ export function cleanFieldList(value: unknown): string[] {
  * SHA-256 of its Markdown, as in v4.5.1. A non-default chunk size or a newer
  * CONTENT_VERSION is added to the hashed text, so changing either re-imports.
  */
-export function contentHash(articleMarkdown: string, chunkSize: number = DEFAULT_CHUNK_SIZE, extraTags: string[] = []): string {
+export function contentHash(articleMarkdown: string, chunkSize: number = DEFAULT_CHUNK_SIZE, extraTags: string[] = [], metadata: string[] = []): string {
     let text = articleMarkdown;
+    // Chunk metadata (language, article URL) too, so a metadata-only change updates the source
+    if (metadata.length > 0) text += `\n|meta=${metadata.join("|")}`;
     // The source's tags are part of the hash, so a changed tag setting, category or record type updates the source
     if (extraTags.length > 0) text += `\n|tags=${[...extraTags].sort().join(",")}`;
     if (chunkSize !== DEFAULT_CHUNK_SIZE) text += `\n|chunkSize=${chunkSize}`;
@@ -247,7 +257,24 @@ export function fieldLabel(field: string): string {
  * Add "Summary" to agentFields if you want it as a dedicated chunk, since
  * including it automatically duplicates content when Summary == Overview__c.
  */
-export function buildArticleText(title: string, fields: string[], article: Record<string, unknown>): string {
+/**
+ * Plain long text, kept as written: only control characters and extra spaces are removed.
+ * A line starting with "#" is escaped so it isn't read as a section heading.
+ */
+export function plainFieldToMarkdown(text: string): string {
+    if (!text) return "";
+    return sanitizeText(text.replace(/\r\n?/g, "\n"))
+        .replace(/^(#+)(\s)/gm, "\\$1$2")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+/**
+ * Article Markdown: title, then one section per field. Fields in richTextFields are
+ * converted from HTML; other fields are plain text. Without richTextFields every
+ * field is treated as rich text.
+ */
+export function buildArticleText(title: string, fields: string[], article: Record<string, unknown>, richTextFields?: Set<string>): string {
     const sections: string[] = [];
 
     if (title) sections.push(`# ${sanitizeText(title)}`);
@@ -255,7 +282,9 @@ export function buildArticleText(title: string, fields: string[], article: Recor
     for (const field of fields) {
         const raw = article[field];
         if (raw === null || raw === undefined || raw === "") continue;
-        const content = htmlFieldToMarkdown(String(raw), 2);
+        const content = !richTextFields || richTextFields.has(field)
+            ? htmlFieldToMarkdown(String(raw), 2)
+            : plainFieldToMarkdown(String(raw));
         if (!content) continue;
         sections.push(`## ${fieldLabel(field)}\n\n${content}`);
     }

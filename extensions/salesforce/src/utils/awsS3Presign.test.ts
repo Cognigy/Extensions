@@ -16,6 +16,11 @@ describe("extractS3KeyFromCognigyUrl", () => {
         assert.strictEqual(extractS3KeyFromCognigyUrl("https://files-api-trial.cognigy.cloud/v1.0/org/proj/key.png/"), "key.png");
     });
 
+    it("refuses keys that decode to a path", () => {
+        assert.throws(() => extractS3KeyFromCognigyUrl("https://files-api-trial.cognigy.cloud/v1.0/org/proj/private%2Freport.pdf"), /not a single file name/);
+        assert.throws(() => extractS3KeyFromCognigyUrl("https://files-api-trial.cognigy.cloud/v1.0/org/proj/..%5Csecret.pdf"), /not a single file name/);
+    });
+
     it("rejects a URL without a file name", () => {
         assert.throws(() => extractS3KeyFromCognigyUrl("https://files-api-trial.cognigy.cloud/"), /No file name/);
     });

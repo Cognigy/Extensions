@@ -105,6 +105,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                     if (/(^|\.)(cognigy\.(ai|cloud|com)|nicecxone\.com|niceincontact\.com)$/.test(host)) return fail("Instance URL is a Cognigy address. Use https://<domain>.my.salesforce.com");
                     host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
                         .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
                         .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
                     const base = `https://${host}`;
                     let token: string | undefined;
@@ -159,6 +160,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                     try { host = new URL(raw).hostname.toLowerCase(); } catch { return [all]; }
                     host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
                         .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
                         .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
                     const base = `https://${host}`;
                     try {
@@ -221,6 +223,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                     try { host = new URL(raw).hostname.toLowerCase(); } catch { return [none]; }
                     host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
                         .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
                         .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
                     const base = `https://${host}`;
                     try {
@@ -273,6 +276,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                     try { host = new URL(raw).hostname.toLowerCase(); } catch { return [auto]; }
                     host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
                         .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
                         .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
                     const base = `https://${host}`;
                     try {
@@ -513,6 +517,11 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
         }
         console.log(`[Salesforce KC] Object ${apiName}; content fields: ${agentFields.join(", ")}${supervisorFields.length ? `; supervisor fields: ${supervisorFields.join(", ")}` : ""}`);
 
+        // Only rich text fields are converted from HTML; plain long text is kept as written
+        const richTextFields = new Set(objectFields
+            .filter((f) => f.extraTypeInfo === "richtextarea" || f.type === "html")
+            .map((f) => f.name));
+
         const fixedFields = ["Id", "KnowledgeArticleId", "ArticleNumber", "Title", "UrlName", "Language", "LastPublishedDate"];
         const tagMode = String(config.salesforceTags ?? "none");
         const tagByRecordType = (tagMode === "recordType" || tagMode === "both") && missingFields(objectFields, ["RecordTypeId"]).length === 0;
@@ -602,7 +611,8 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
         ): Promise<void> => {
             const articleNumber = String(article.ArticleNumber || "");
             const externalId = `${articleNumber}:${role}`;
-            const text = buildArticleText(title, fields, article);
+            const text = buildArticleText(title, fields, article, richTextFields);
+            const url = `${salesforceConnection.instanceUrl}/lightning/articles/${article.KnowledgeArticleId}`;
             const articleTags = mergeTags(tagsByRole[role], salesforceTagsFor(article));
             if (!articleBody(text)) {
                 // An agent source with no content is dropped (and deleted if it existed);
@@ -614,7 +624,6 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                 return;
             }
 
-            const url = `${salesforceConnection.instanceUrl}/lightning/articles/${article.KnowledgeArticleId}`;
             const baseMetadata = chunkMetadata(articleNumber, role, url, "", String(article.Language || ""));
             const chunks = chunkArticleMarkdown(text, chunkTextBudget(chunkSize, baseMetadata));
             if (chunks.length === 0) {
@@ -633,7 +642,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
             }
 
             // Tags are part of the hash, so changing any tag setting updates the source
-            const hash = contentHash(text, chunkSize, articleTags);
+            const hash = contentHash(text, chunkSize, articleTags, [String(article.Language || ""), url]);
             if (existingHashes.get(externalId) === hash) {
                 // Unchanged: skip without an API call, so long syncs reach new and changed articles
                 alive.add(externalId);

@@ -32,7 +32,7 @@ Please read the following official Salesforce guide in order to create a "Connec
 - secretAccessKey
 - region
 - bucketName
-  - The bucket that stores the files users upload in Webchat (the storage of the Endpoint's file upload). The keys need `s3:GetObject` on it.
+  - The bucket that stores the files users upload in Webchat (the storage of the Endpoint's file upload). Use keys that can only read this bucket (`s3:GetObject`). The node reads only the single file named at the end of each attachment URL, and refuses keys that contain a path.
 
 ### Nodes
 
@@ -44,7 +44,7 @@ Runs a SOQL query, e.g. `SELECT Id, Name FROM Account WHERE Name = 'Acme'`. Larg
 
 **Search Contact**
 
-Finds the newest Contact whose chosen field (e.g. `Email` or a custom field) equals the given value, and returns the full Contact record. Branches: *On Found*, *On Not Found* and *On Error*. *On Error* receives authentication and query errors, so a failing call no longer looks like an unknown customer. *On Not Found* clears the result key, so a Contact from an earlier search is not reused.
+Finds the newest Contact whose chosen field (e.g. `Email` or a custom field) matches the given value (SOQL `LIKE`, so `%` and `_` work as wildcards, e.g. `%@example.com`), and returns the full Contact record. Branches: *On Found*, *On Not Found* and *On Error*. *On Error* receives authentication and query errors, so a failing call no longer looks like an unknown customer. *On Not Found* clears the result key, so a Contact from an earlier search is not reused.
 
 **Create Case**
 
@@ -93,7 +93,7 @@ Tags are optional. **Also Tag With Salesforce** adds tags taken from each articl
 **How a sync works**
 
 - Queries `PublishStatus = 'Online'`, `IsLatestVersion = true` articles in the configured language from the chosen `__kav` object. Auto-detect uses `Knowledge__kav` (or `Knowledge_Article__kav`), or the only Knowledge object the user can read.
-- Converts rich text to Markdown (headings, lists, tables), one section per field, and splits it into chunks at field and paragraph boundaries. Every chunk starts with the article title, and stores `articleNumber`, `role`, `url`, `section` and `language` as metadata.
+- Converts rich text to Markdown (headings, lists, tables, links), one section per field, and imports plain long text as written, and splits it into chunks at field and paragraph boundaries. Every chunk starts with the article title, and stores `articleNumber`, `role`, `url`, `section` and `language` as metadata.
 - Unchanged articles are skipped (content hash) without an API call, so only new and changed articles are re-imported, and a long sync spends its time on them.
 - Articles no longer published are deleted in Full mode, but never more than **Max Deletions (%)** of the store in 1 sync, and never when the sync stopped early or most articles failed.
 - A sync stops starting new articles after **Max Sync Duration** (12 minutes by default, Cognigy stops connector runs after 15). The next sync continues.

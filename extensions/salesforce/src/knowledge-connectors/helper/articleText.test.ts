@@ -162,3 +162,29 @@ describe("chunkArticleMarkdown keeps short content", () => {
         assert.ok(chunks.length > 1000);
     });
 });
+
+describe("links, plain text and metadata", () => {
+    it("keeps link destinations as Markdown links", () => {
+        const md = htmlFieldToMarkdown('<p>Reset your password <a href="https://accounts.example/reset">here</a> or <a href="mailto:help@example.com">help@example.com</a>.</p>');
+        assert.ok(md.includes("[here](https://accounts.example/reset)"), md);
+        assert.ok(md.includes("mailto:help@example.com"), md);
+        assert.strictEqual(htmlFieldToMarkdown('<a href="javascript:alert(1)">Click</a>'), "Click");
+    });
+
+    it("keeps plain long text as written", () => {
+        const text = buildArticleText("T", ["Notes__c"], { Notes__c: "Keep 1 < 5 and 10 > 2.\n## not a heading" }, new Set<string>());
+        assert.ok(text.includes("Keep 1 < 5 and 10 > 2."), text);
+        assert.ok(text.includes("\\## not a heading"), text);
+    });
+
+    it("converts only the rich text fields from HTML", () => {
+        const text = buildArticleText("T", ["Body__c", "Notes__c"], { Body__c: "<p>Hello <b>there</b></p>", Notes__c: "<b> stays</b>" }, new Set(["Body__c"]));
+        assert.ok(text.includes("Hello **there**"), text);
+        assert.ok(text.includes("<b> stays</b>"), text);
+    });
+
+    it("changes the hash when only the chunk metadata changes", () => {
+        assert.notStrictEqual(contentHash("x", 1800, [], ["en_US", "https://a"]), contentHash("x", 1800, [], ["de", "https://a"]));
+        assert.strictEqual(contentHash("x", 1800, [], []), contentHash("x", 1800));
+    });
+});

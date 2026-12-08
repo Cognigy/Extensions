@@ -70,7 +70,7 @@ export const normalizeInstanceUrl = (raw: string): string => {
     } catch {
         throw new Error(`The Salesforce Instance URL "${raw}" is not a valid URL. Use your My Domain URL, e.g. https://<domain>.my.salesforce.com`);
     }
-    if (/cognigy|nicecxone\.com$|niceincontact\.com$/.test(host)) {
+    if (/(^|\.)(cognigy\.(ai|cloud|com)|nicecxone\.com|niceincontact\.com)$/.test(host)) {
         throw new Error(`The Instance URL "${raw}" is a Cognigy or CXone address, not Salesforce. Use your Salesforce My Domain URL, e.g. https://<domain>.my.salesforce.com (Salesforce Setup > My Domain). The Connected App Callback URL is not used by this extension.`);
     }
     host = host

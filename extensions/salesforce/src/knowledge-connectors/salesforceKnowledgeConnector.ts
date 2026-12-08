@@ -11,6 +11,7 @@ import {
     contentHash,
     isValidLanguageCode,
     isValidSfApiName,
+    MAX_CHUNKS_PER_SOURCE,
     mergeTags,
     sanitizeSourceName,
     sanitizeText,
@@ -19,6 +20,7 @@ import {
 } from "./helper/articleText";
 import {
     autoContentFields,
+    canonicalFields,
     chooseKnowledgeObject,
     describeContentFields,
     ISObjectField,
@@ -43,8 +45,6 @@ type Role = "agent" | "supervisor";
  * next sync continues where this one stopped (unchanged articles are skipped).
  */
 const MAX_RUN_MINUTES = 12;
-/** Deletions up to this count are always allowed, regardless of percentage. */
-const ALWAYS_ALLOWED_DELETIONS = 5;
 /** Fail the run when more than this share of articles could not be imported. */
 const MAX_ERROR_RATIO = 0.5;
 
@@ -102,7 +102,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                     if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
                     let host = "";
                     try { host = new URL(raw).hostname.toLowerCase(); } catch { return fail(`Instance URL "${conn.instanceUrl}" is not a URL`); }
-                    if (/cognigy|nicecxone\.com$/.test(host)) return fail("Instance URL is a Cognigy address. Use https://<domain>.my.salesforce.com");
+                    if (/(^|\.)(cognigy\.(ai|cloud|com)|nicecxone\.com|niceincontact\.com)$/.test(host)) return fail("Instance URL is a Cognigy address. Use https://<domain>.my.salesforce.com");
                     host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
                         .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
                         .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
@@ -499,7 +499,8 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
             if (missing.length > 0) {
                 console.warn(`[Salesforce KC] ${label} not on ${apiName}, skipped: ${missing.join(", ")}. Text fields on ${apiName}: ${describeContentFields(objectFields)}`);
             }
-            return wanted.filter((f) => !missing.includes(f));
+            // Use the object's own spelling, so the values are found on the returned records
+            return canonicalFields(objectFields, wanted.filter((f) => !missing.includes(f)));
         };
         supervisorFields = dropMissing("Supervisor field(s)", supervisorFields);
         const chosen = dropMissing("Content field(s)", [...summaryFields, ...contentFields, ...extraFields]);
@@ -585,6 +586,13 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
         const failedArticles = new Set<string>();
         let truncated = false;
         let processedArticles = 0;
+        // Hashes from the previous sync, to skip unchanged articles locally
+        const existingHashes = new Map<string, string>();
+        for (const source of sources as any[]) {
+            if (source?.externalIdentifier && source?.contentHashOrTimestamp) {
+                existingHashes.set(source.externalIdentifier, source.contentHashOrTimestamp);
+            }
+        }
 
         const importSource = async (
             role: Role,
@@ -615,6 +623,24 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                 return;
             }
 
+            if (chunks.length > MAX_CHUNKS_PER_SOURCE) {
+                // Cognigy allows 1000 chunks per source. Importing part of the article would look
+                // complete, so fail it instead (its previous source is kept) and say how to fix it.
+                failedIds.add(externalId);
+                failedArticles.add(articleNumber);
+                console.error(`[Salesforce KC] ${articleNumber} (${role}) needs ${chunks.length} chunks, above Cognigy's limit of ${MAX_CHUNKS_PER_SOURCE} per source. Raise Chunk Size or import fewer fields; its previous source was kept.`);
+                return;
+            }
+
+            // Tags are part of the hash, so changing any tag setting updates the source
+            const hash = contentHash(text, chunkSize, articleTags);
+            if (existingHashes.get(externalId) === hash) {
+                // Unchanged: skip without an API call, so long syncs reach new and changed articles
+                alive.add(externalId);
+                stats.unchanged++;
+                return;
+            }
+
             let knowledgeSourceId: string | undefined;
             try {
                 const suffix = role === "supervisor" ? " - Manager" : "";
@@ -623,7 +649,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                     description: `Salesforce article ${articleNumber} - ${role}`,
                     tags: articleTags,
                     chunkCount: chunks.length,
-                    contentHashOrTimestamp: contentHash(text, chunkSize, salesforceTagsFor(article)),
+                    contentHashOrTimestamp: hash,
                     externalIdentifier: externalId
                 });
                 alive.add(externalId);
@@ -682,7 +708,7 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
                 const extId = source.externalIdentifier || source.name;
                 return !alive.has(extId) && !failedIds.has(extId);
             });
-            const deleteLimit = Math.max(ALWAYS_ALLOWED_DELETIONS, Math.floor((sources.length * maxDeletePercent) / 100));
+            const deleteLimit = Math.floor((sources.length * maxDeletePercent) / 100);
 
             if (failing) {
                 stats.deletionsSkipped = toDelete.length;

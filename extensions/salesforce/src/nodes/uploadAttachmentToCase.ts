@@ -198,10 +198,23 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
             }
         };
 
-        if (!attachments || !Array.isArray(attachments) || attachments.length === 0) {
+        // The field may resolve to the array itself or to its JSON text
+        let attachmentList: IAttachment[] | undefined;
+        if (Array.isArray(attachments)) {
+            attachmentList = attachments;
+        } else if (typeof attachments === "string" && (attachments as string).trim().startsWith("[")) {
+            try {
+                const parsed = JSON.parse(attachments as string);
+                if (Array.isArray(parsed)) attachmentList = parsed;
+            } catch {
+                attachmentList = undefined;
+            }
+        }
+
+        if (!attachmentList || attachmentList.length === 0) {
             const onError = childConfigs.find(c => c.type === "onErrorUploadAttachment");
             api.setNextNode(onError.id);
-            storeResult({ uploaded: [], errors: [{ name: "unknown", success: false, error: "No attachments found in input.data.attachments" }], totalCount: 0, uploadedCount: 0, errorCount: 1 });
+            storeResult({ uploaded: [], errors: [{ name: "unknown", success: false, error: "No attachments found. Attachments must be a list of { name, url, type } objects, e.g. {{input.data.attachments}}" }], totalCount: 0, uploadedCount: 0, errorCount: 1 });
             return;
         }
 
@@ -220,7 +233,9 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
         const uploaded: IUploadResult[] = [];
         const errors: IUploadResult[] = [];
 
-        for (const attachment of attachments) {
+        const maxBytes = Math.max(Number(maxFileSizeMB) || 10, 0.1) * 1024 * 1024;
+
+        for (const attachment of attachmentList) {
             const { name, url } = attachment;
 
             // Validate file extension
@@ -255,14 +270,21 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
             // Fetch file bytes via presigned URL
             let fileBuffer: Buffer;
             try {
+                // maxContentLength stops the download as soon as the file passes the limit
                 const response = await axios.get(fetchUrl, {
                     responseType: "arraybuffer",
-                    timeout: 30000
+                    timeout: 30000,
+                    maxContentLength: maxBytes
                 });
                 fileBuffer = Buffer.from(response.data);
             } catch (err) {
                 const errorMessage = err instanceof Error ? err.message : JSON.stringify(err);
-                errors.push({ name, success: false, error: `Failed to fetch file from S3: ${errorMessage}` });
+                const tooLarge = /maxContentLength/i.test(errorMessage);
+                errors.push({
+                    name,
+                    success: false,
+                    error: tooLarge ? `File exceeds the ${maxFileSizeMB} MB limit` : `Failed to fetch file from S3: ${errorMessage}`
+                });
                 continue;
             }
 
@@ -277,7 +299,8 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
                 continue;
             }
 
-            // Upload to Salesforce via ContentVersion → ContentDocumentLink
+            // Upload to Salesforce as a File. FirstPublishLocationId links it to the Case in the
+            // same transaction, so a failed link can't leave an orphaned File behind.
             try {
                 const base64Data = fileBuffer.toString("base64");
 
@@ -289,32 +312,26 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
                         Title: name.replace(/\.[^/.]+$/, ""),
                         PathOnClient: name,
                         VersionData: base64Data,
-                        ContentLocation: "S"
+                        ContentLocation: "S",
+                        FirstPublishLocationId: caseId
                     },
                     headers: { "Content-Type": "application/json" }
                 });
 
                 const contentVersionId: string = cvCreateResponse.data.id;
 
-                // Step 2: Get ContentDocumentId from the ContentVersion
-                const cvGetResponse = await salesforceConnection.request({
-                    method: "GET",
-                    url: `/services/data/v${apiVersion}/sobjects/ContentVersion/${contentVersionId}?fields=ContentDocumentId`
-                });
-
-                const contentDocumentId: string = cvGetResponse.data.ContentDocumentId;
-
-                // Step 3: Link ContentDocument to the Case
-                await salesforceConnection.request({
-                    method: "POST",
-                    url: `/services/data/v${apiVersion}/sobjects/ContentDocumentLink`,
-                    data: {
-                        ContentDocumentId: contentDocumentId,
-                        LinkedEntityId: caseId,
-                        ShareType: "V"
-                    },
-                    headers: { "Content-Type": "application/json" }
-                });
+                // The File is uploaded and linked; reading its ContentDocumentId is only for the result
+                let contentDocumentId: string | undefined;
+                try {
+                    const cvGetResponse = await salesforceConnection.request({
+                        method: "GET",
+                        url: `/services/data/v${apiVersion}/sobjects/ContentVersion/${contentVersionId}?fields=ContentDocumentId`
+                    });
+                    contentDocumentId = cvGetResponse.data.ContentDocumentId;
+                } catch (err) {
+                    const errorMessage = err instanceof Error ? err.message : JSON.stringify(err);
+                    api.log("warn", `Uploaded "${name}" but could not read its ContentDocumentId: ${errorMessage}`);
+                }
 
                 uploaded.push({ name, contentDocumentId, success: true });
 
@@ -328,7 +345,7 @@ export const uploadAttachmentToCaseNode = createNodeDescriptor({
         const output = {
             uploaded,
             errors,
-            totalCount: attachments.length,
+            totalCount: attachmentList.length,
             uploadedCount: uploaded.length,
             errorCount: errors.length
         };

@@ -8,7 +8,6 @@ export const MAX_CHUNKS_PER_SOURCE = 1000;
 export const MAX_METADATA_VALUE = 150;
 const MAX_SOURCE_NAME = 200;
 const MAX_SOURCE_TAGS = 50;
-const MIN_BODY_CHARS = 30;
 const SOURCE_TAG = /^[a-z0-9_-]+$/;
 
 /**
@@ -38,6 +37,15 @@ export function sanitizeText(text: string): string {
         .trim();
 }
 
+/** HTML 4 Latin-1 entity names for code points 160 to 255, in order. */
+const LATIN1_ENTITY_NAMES = ("nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 " +
+    "acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil " +
+    "Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc " +
+    "Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml " +
+    "eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml").split(" ");
+const LATIN1_ENTITIES: Record<string, string> = {};
+LATIN1_ENTITY_NAMES.forEach((name: string, i: number) => { LATIN1_ENTITIES[name] = String.fromCharCode(160 + i); });
+
 const NAMED_ENTITIES: Record<string, string> = {
     amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ",
     ndash: "-", mdash: "-", hellip: "...", lsquo: "'", rsquo: "'",
@@ -45,9 +53,12 @@ const NAMED_ENTITIES: Record<string, string> = {
     reg: "(R)", trade: "(TM)", euro: "EUR", pound: "GBP", deg: " degrees"
 };
 
-/** Decode named and numeric HTML entities, e.g. &amp; &#39; &#8217; &#x2019; */
+/**
+ * Decode named and numeric HTML entities, e.g. &amp; &#39; &#8217; &#x2019; &eacute;
+ * Entities that are not recognised are kept as written, so no text is lost.
+ */
 export function decodeEntities(text: string): string {
-    return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match: string, entity: string) => {
+    return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (match: string, entity: string) => {
         if (entity[0] === "#") {
             const code = entity[1].toLowerCase() === "x"
                 ? parseInt(entity.slice(2), 16)
@@ -56,8 +67,8 @@ export function decodeEntities(text: string): string {
             if (code === 0xa0) return " ";
             return String.fromCodePoint(code);
         }
-        const named = NAMED_ENTITIES[entity.toLowerCase()];
-        return named !== undefined ? named : " ";
+        const named = NAMED_ENTITIES[entity.toLowerCase()] ?? LATIN1_ENTITIES[entity];
+        return named !== undefined ? named : match;
     });
 }
 
@@ -211,7 +222,7 @@ export function cleanFieldList(value: unknown): string[] {
  */
 export function contentHash(articleMarkdown: string, chunkSize: number = DEFAULT_CHUNK_SIZE, extraTags: string[] = []): string {
     let text = articleMarkdown;
-    // Tags taken from Salesforce are part of the hash, so a changed category or record type re-imports the source
+    // The source's tags are part of the hash, so a changed tag setting, category or record type updates the source
     if (extraTags.length > 0) text += `\n|tags=${[...extraTags].sort().join(",")}`;
     if (chunkSize !== DEFAULT_CHUNK_SIZE) text += `\n|chunkSize=${chunkSize}`;
     if (CONTENT_VERSION !== "1") text += `\n|v=${CONTENT_VERSION}`;
@@ -365,11 +376,8 @@ export function chunkArticleMarkdown(markdown: string, maxChars: number = 1800):
     }
 
     return chunks
-        .filter((c: ArticleChunk) => {
-            const body = c.text.replace(/^#{1,6}[^\n]*\n/gm, "").replace(/\s/g, "");
-            return body.length >= MIN_BODY_CHARS;
-        })
-        .slice(0, MAX_CHUNKS_PER_SOURCE);
+        // Drop chunks that only hold headings; keep any real content, however short
+        .filter((c: ArticleChunk) => c.text.replace(/^#{1,6}[^\n]*\n?/gm, "").trim().length > 0);
 }
 
 /** Split text at the most natural boundary below maxChars: paragraph, line, sentence, word. */

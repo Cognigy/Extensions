@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { normalizeInstanceUrl } from "../../authenticate";
 import {
     autoContentFields,
+    canonicalFields,
     chooseKnowledgeObject,
     describeContentFields,
     knowledgeObjects,
@@ -20,6 +21,12 @@ describe("normalizeInstanceUrl", () => {
 
     it("rejects a Cognigy URL entered by mistake", () => {
         assert.throws(() => normalizeInstanceUrl("https://cognigy-endpoint-na1.nicecxone.com/abc"), /Cognigy or CXone address/);
+        assert.throws(() => normalizeInstanceUrl("https://endpoint-trial.cognigy.ai/abc"), /Cognigy or CXone address/);
+    });
+
+    it("accepts Salesforce domains that contain the word cognigy", () => {
+        assert.strictEqual(normalizeInstanceUrl("https://cognigy.my.salesforce.com"), "https://cognigy.my.salesforce.com");
+        assert.strictEqual(normalizeInstanceUrl("https://cognigy-demo.lightning.force.com/"), "https://cognigy-demo.my.salesforce.com");
     });
 });
 
@@ -101,5 +108,12 @@ describe("recordTypeCondition", () => {
 
     it("never lets text from the setting into the query", () => {
         assert.throws(() => recordTypeCondition("Support_KB' OR Id != null", infos), /was not found/);
+    });
+});
+
+describe("canonicalFields", () => {
+    it("returns the describe spelling of fields matched case-insensitively", () => {
+        const fields = [{ name: "Manager_Notes__c" }, { name: "Details__c" }];
+        assert.deepStrictEqual(canonicalFields(fields, ["manager_notes__c", "DETAILS__C", "Missing__c"]), ["Manager_Notes__c", "Details__c"]);
     });
 });

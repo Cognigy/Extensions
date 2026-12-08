@@ -32,6 +32,8 @@ describe("htmlFieldToMarkdown", () => {
 
     it("decodes numeric and named entities", () => {
         assert.strictEqual(decodeEntities("It&#8217;s &amp; &#x2019;ok&#39; &nbsp;&mdash;"), "It’s & ’ok'  -");
+        assert.strictEqual(decodeEntities("Caf&eacute; &Uuml;ber &frac12; &szlig;"), "Café Über ½ ß");
+        assert.strictEqual(decodeEntities("keep &unknownthing; as is"), "keep &unknownthing; as is");
         assert.strictEqual(htmlFieldToMarkdown("<p>Don&#8217;t&nbsp;wait</p>"), "Don’t wait");
     });
 
@@ -144,5 +146,19 @@ describe("contentHash with Salesforce tags", () => {
         assert.notStrictEqual(contentHash("x", 1800, ["a"]), contentHash("x", 1800));
         assert.notStrictEqual(contentHash("x", 1800, ["a"]), contentHash("x", 1800, ["b"]));
         assert.strictEqual(contentHash("x", 1800, ["b", "a"]), contentHash("x", 1800, ["a", "b"]));
+    });
+});
+
+describe("chunkArticleMarkdown keeps short content", () => {
+    it("keeps a section with only a few characters and drops heading-only chunks", () => {
+        const chunks = chunkArticleMarkdown("# Title\n\n## Phone\n\nCall 12345\n\n## Empty\n\n", 1800);
+        assert.strictEqual(chunks.length, 1);
+        assert.ok(chunks[0].text.includes("Call 12345"));
+    });
+
+    it("does not cut the list at 1000 chunks (the connector rejects oversized articles)", () => {
+        const body = Array.from({ length: 6000 }, (_, i) => `Paragraph number ${i} with enough words to stand alone.`).join("\n\n");
+        const chunks = chunkArticleMarkdown(`# Big\n\n## Body\n\n${body}`, 300);
+        assert.ok(chunks.length > 1000);
     });
 });

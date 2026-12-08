@@ -57,6 +57,15 @@ export function missingFields(fields: ISObjectField[], wanted: string[]): string
     return wanted.filter((w) => !have.has(w.toLowerCase()));
 }
 
+/**
+ * The object's own spelling of each wanted field that exists (SOQL accepts any case,
+ * but records come back with the describe spelling, e.g. Manager_Notes__c).
+ */
+export function canonicalFields(fields: ISObjectField[], wanted: string[]): string[] {
+    const byLower = new Map((fields ?? []).map((f) => [f.name.toLowerCase(), f.name] as [string, string]));
+    return wanted.map((w) => byLower.get(w.toLowerCase())).filter((n): n is string => Boolean(n));
+}
+
 /** "Label (Api_Name__c)" list of the content fields, for error messages. */
 export function describeContentFields(fields: ISObjectField[]): string {
     const names = (fields ?? []).filter(isContentField).map((f) => (f.label ? `${f.label} (${f.name})` : f.name));

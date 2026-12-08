@@ -44,7 +44,7 @@ Runs a SOQL query, e.g. `SELECT Id, Name FROM Account WHERE Name = 'Acme'`. Larg
 
 **Search Contact**
 
-Finds the newest Contact whose chosen field (e.g. `Email` or a custom field) equals the given value, and returns the full Contact record. Branches: *On Found*, *On Not Found* and *On Error*. *On Error* receives authentication and query errors, so a failing call no longer looks like an unknown customer.
+Finds the newest Contact whose chosen field (e.g. `Email` or a custom field) equals the given value, and returns the full Contact record. Branches: *On Found*, *On Not Found* and *On Error*. *On Error* receives authentication and query errors, so a failing call no longer looks like an unknown customer. *On Not Found* clears the result key, so a Contact from an earlier search is not reused.
 
 **Create Case**
 
@@ -88,15 +88,15 @@ Each article becomes up to 2 Knowledge Sources:
 - **Agent source** from the **Summary**, **Content** and **Additional Content Fields**. Add **Agent Knowledge Tags** (none by default), e.g. `agent`, to tag every agent source.
 - **Supervisor source** from the **Supervisor / Manager Content Fields** (e.g. `Manager_Actions__c`, `Manager_scripting__c`), tagged with the **Supervisor Knowledge Tags** (`supervisor` by default). Only created when the article has content in those fields.
 
-Tags are optional. **Also Tag With Salesforce** adds tags taken from each article: its record type (`Support KB` becomes `support-kb`), its data categories (the `All` root is skipped), or both (the default). Choose *Nothing* to add no Salesforce tags. Tags are lowercased and spaces become hyphens. Filter the Knowledge search by tag to give agents and supervisors, or one knowledge base and another, different views of the same article. A changed record type or category re-imports that article.
+Tags are optional. **Also Tag With Salesforce** adds tags taken from each article: its record type (`Support KB` becomes `support-kb`), its data categories (the `All` root is skipped), or both (the default). Choose *Nothing* to add no Salesforce tags. Tags are lowercased and spaces become hyphens. Filter the Knowledge search by tag to give agents and supervisors, or one knowledge base and another, different views of the same article. Changing a tag setting, or an article's record type or categories, updates its sources on the next sync.
 
 **How a sync works**
 
 - Queries `PublishStatus = 'Online'`, `IsLatestVersion = true` articles in the configured language from the chosen `__kav` object. Auto-detect uses `Knowledge__kav` (or `Knowledge_Article__kav`), or the only Knowledge object the user can read.
 - Converts rich text to Markdown (headings, lists, tables), one section per field, and splits it into chunks at field and paragraph boundaries. Every chunk starts with the article title, and stores `articleNumber`, `role`, `url`, `section` and `language` as metadata.
-- Unchanged articles are skipped (content hash), so only new and changed articles are re-imported.
+- Unchanged articles are skipped (content hash) without an API call, so only new and changed articles are re-imported, and a long sync spends its time on them.
 - Articles no longer published are deleted in Full mode, but never more than **Max Deletions (%)** of the store in 1 sync, and never when the sync stopped early or most articles failed.
 - A sync stops starting new articles after **Max Sync Duration** (12 minutes by default, Cognigy stops connector runs after 15). The next sync continues.
-- If an article fails to import, its half-written source is removed so the next sync imports it again.
+- If an article fails to import, its half-written source is removed so the next sync imports it again. An article that would need more than 1000 chunks (Cognigy's limit per source) is reported as failed instead of being cut short: raise **Chunk Size** or import fewer fields.
 
 The Connected App user needs read access to the Knowledge object and every configured field (field-level security).

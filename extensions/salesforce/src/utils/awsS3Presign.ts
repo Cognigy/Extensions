@@ -9,6 +9,14 @@ interface IPresignOptions {
     expiresInSeconds?: number;
 }
 
+/**
+ * AWS SigV4 UriEncode: encode every byte except A-Z a-z 0-9 - . _ ~ (RFC 3986 unreserved).
+ * encodeURIComponent leaves ! ' ( ) * unencoded, which S3 would reject as a signature mismatch.
+ */
+export function uriEncode(value: string): string {
+    return encodeURIComponent(value).replace(/[!'()*]/g, (c: string) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 function hmac(key: Buffer | string, data: string): Buffer {
     return crypto.createHmac("sha256", key).update(data, "utf8").digest();
 }
@@ -49,10 +57,10 @@ export function generatePresignedGetUrl(options: IPresignOptions): string {
 
     const canonicalQueryString = Object.keys(queryParams)
         .sort()
-        .map(k => `${encodeURIComponent(k)}=${encodeURIComponent(queryParams[k])}`)
+        .map(k => `${uriEncode(k)}=${uriEncode(queryParams[k])}`)
         .join("&");
 
-    const encodedKey = objectKey.split("/").map(encodeURIComponent).join("/");
+    const encodedKey = objectKey.split("/").map(uriEncode).join("/");
 
     const canonicalHeaders = `host:${host}\n`;
     const canonicalRequest = [
@@ -79,10 +87,13 @@ export function generatePresignedGetUrl(options: IPresignOptions): string {
 
 /**
  * Extracts the S3 object key from a Cognigy files-api URL.
- * e.g. https://files-api-*.cognigy.cloud/v1.0/{orgId}/{projectId}/{objectKey}
- * → objectKey
+ * e.g. https://files-api-*.cognigy.cloud/v1.0/{orgId}/{projectId}/{objectKey}?token=x
+ * gives objectKey: the last path segment, without query or fragment, percent-decoded
+ * (it is encoded again when the request is signed).
  */
 export function extractS3KeyFromCognigyUrl(url: string): string {
-    const parts = url.split("/");
-    return parts[parts.length - 1];
+    const segments = new URL(url).pathname.split("/").filter(Boolean);
+    const last = segments[segments.length - 1];
+    if (!last) throw new Error(`No file name found in "${url}"`);
+    return decodeURIComponent(last);
 }

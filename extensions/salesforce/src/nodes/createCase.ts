@@ -23,6 +23,7 @@ interface ISalesforceCaseStatus {
     attributes: any[];
     Id: string;
     MasterLabel: string;
+    ApiName?: string;
     SortOrder: number;
     IsDefault: boolean;
     IsClosed: boolean;
@@ -89,7 +90,7 @@ export const createCaseNode = createNodeDescriptor({
                         const queryResponse = await api.httpRequest({
                             method: "GET",
                             url: `${instanceUrl}/services/data/v56.0/query?q=${encodeURIComponent(
-                                "SELECT Id, MasterLabel FROM CaseStatus"
+                                "SELECT Id, MasterLabel, ApiName FROM CaseStatus"
                             )}`,
                             headers: {
                                 Authorization: `Bearer ${authResponse?.data?.access_token}`,
@@ -101,7 +102,8 @@ export const createCaseNode = createNodeDescriptor({
                         // Step 3: Map statuses to "options array"
                         return statuses.map((status: ISalesforceCaseStatus) => ({
                             label: status.MasterLabel,
-                            value: status.MasterLabel,
+                            // Case.Status takes the API name, which can differ from the label
+                            value: status.ApiName || status.MasterLabel,
                         }));
                     } catch (error) {
                         const errorMessage = error instanceof Error

@@ -229,6 +229,14 @@ export const searchContactNode = createNodeDescriptor({
             if (result.records.length === 0) {
                 const onNotFoundChild = childConfigs.find(child => child.type === "onNotFoundContact");
                 api.setNextNode(onNotFoundChild.id);
+
+                // Clear the result, so a Contact from an earlier search isn't mistaken for this one
+                if (storeLocation === "context") {
+                    api.addToContext(contextKey, null, "simple");
+                } else {
+                    // @ts-ignore
+                    api.addToInput(inputKey, null);
+                }
             } else {
                 // Step 2: Retrieve the full contact record by ID — returns all standard and custom fields
                 const contactId = result.records[0].Id;

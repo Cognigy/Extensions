@@ -11,4 +11,14 @@ ignore:
         reason: "Not reachable: SSRF is in RecursiveUrlLoader (@langchain/community), which is not installed or imported; fix needs @langchain/core 1.x, a langchain major bump."
         expires: 2027-03-04T00:00:00.000Z
         created: 2026-12-04T00:00:00.000Z
+  SNYK-JS-DOMUTILS-23745867:
+    - "*":
+        reason: "Not reachable: removeSubsets() is only called by css-select/cheerio, neither installed; domutils comes via html-to-text > htmlparser2, which src never imports. Fix is domutils 4.1, outside htmlparser2 8's ^3 range (html-to-text 9 pins htmlparser2 ^8)."
+        expires: 2027-03-09T00:00:00.000Z
+        created: 2026-12-09T00:00:00.000Z
+  SNYK-JS-DOMUTILS-23745872:
+    - "*":
+        reason: "Not reachable: getFeed()/parseFeed() have no callers (html-to-text uses htmlparser2.parseDocument + selderee only), and src never imports html-to-text. Fix is domutils 4.1, outside htmlparser2 8's ^3 range (html-to-text 9 pins htmlparser2 ^8)."
+        expires: 2027-03-09T00:00:00.000Z
+        created: 2026-12-09T00:00:00.000Z
 patch: {}

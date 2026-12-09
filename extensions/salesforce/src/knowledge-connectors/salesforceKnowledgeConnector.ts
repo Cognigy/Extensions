@@ -508,6 +508,12 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
         };
         supervisorFields = dropMissing("Supervisor field(s)", supervisorFields);
         const chosen = dropMissing("Content field(s)", [...summaryFields, ...contentFields, ...extraFields]);
+        // A manager-only field must never reach agent sources, so a field in both lists stops the sync
+        const managerOnly = new Set(supervisorFields);
+        const overlap = chosen.filter((f) => managerOnly.has(f));
+        if (overlap.length > 0) {
+            throw new Error(`[Salesforce KC] ${overlap.join(", ")} is selected for agent content (Summary, Content or Additional Content Fields) and is also a Supervisor / Manager field. Remove it from one of them; existing knowledge was kept.`);
+        }
         const autoDetect = contentFields.length === 0 && extraFields.length === 0;
         const agentFields = [...new Set(autoDetect
             ? [...chosen, ...autoContentFields(objectFields, [...supervisorFields, ...chosen])]

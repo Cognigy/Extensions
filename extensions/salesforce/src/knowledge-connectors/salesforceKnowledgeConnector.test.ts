@@ -190,6 +190,17 @@ describe("salesforceKnowledgeConnector", () => {
         assert.ok(!deleted.includes("old-1"), "the failed article's previous source is not treated as stale");
     });
 
+    it("refuses a field selected both for agent content and as manager-only", async () => {
+        mockSalesforce();
+        const api = makeApi();
+        await assert.rejects(
+            run(api, config({ contentField: "KB_Content__c", supervisorFields: ["kb_content__c"] }), [{ knowledgeSourceId: "a", externalIdentifier: "000001:agent" }]),
+            /KB_Content__c is selected for agent content.*Supervisor \/ Manager field/
+        );
+        assert.strictEqual(api.upsertKnowledgeSource.mock.callCount(), 0);
+        assert.strictEqual(api.deleteKnowledgeSource.mock.callCount(), 0);
+    });
+
     it("keeps existing knowledge when a full sync returns no articles", async () => {
         mockSalesforce([]);
         const api = makeApi();

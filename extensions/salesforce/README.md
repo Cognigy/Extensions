@@ -86,7 +86,7 @@ Before every sync the connector checks the configured fields against the object.
 Each article becomes up to 2 Knowledge Sources:
 
 - **Agent source** from the **Summary**, **Content** and **Additional Content Fields**. Add **Agent Knowledge Tags** (none by default), e.g. `agent`, to tag every agent source.
-- **Supervisor source** from the **Supervisor / Manager Content Fields** (e.g. `Manager_Actions__c`, `Manager_scripting__c`), tagged with the **Supervisor Knowledge Tags** (`supervisor` by default). Only created when the article has content in those fields.
+- **Supervisor source** from the **Supervisor / Manager Content Fields** (e.g. `Manager_Actions__c`, `Manager_scripting__c`), tagged with the **Supervisor Knowledge Tags** (`supervisor` by default). Only created when the article has content in those fields. A field can't be both agent content and manager-only: the sync stops with an error instead of importing it into agent sources.
 
 Tags are optional. **Also Tag With Salesforce** adds tags taken from each article: its record type (`Support KB` becomes `support-kb`), its data categories (the `All` root is skipped), or both (the default). Choose *Nothing* to add no Salesforce tags. Tags are lowercased and spaces become hyphens. Filter the Knowledge search by tag to give agents and supervisors, or one knowledge base and another, different views of the same article. Changing a tag setting, or an article's record type or categories, updates its sources on the next sync.
 

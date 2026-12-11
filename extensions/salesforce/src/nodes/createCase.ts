@@ -23,6 +23,7 @@ interface ISalesforceCaseStatus {
     attributes: any[];
     Id: string;
     MasterLabel: string;
+    ApiName?: string;
     SortOrder: number;
     IsDefault: boolean;
     IsClosed: boolean;
@@ -70,7 +71,20 @@ export const createCaseNode = createNodeDescriptor({
                 dependencies: ["oauthConnection"],
                 resolverFunction: async ({ api, config }) => {
                     try {
-                        const { consumerKey, consumerSecret, instanceUrl }: ICreateCaseParams["config"]["oauthConnection"] = config.oauthConnection;
+                        const { consumerKey, consumerSecret, instanceUrl: rawInstanceUrl }: ICreateCaseParams["config"]["oauthConnection"] = config.oauthConnection;
+                        // Resolvers run in isolation, so the URL is normalised here the same way as in authenticate()
+                        let instanceUrl = String(rawInstanceUrl ?? "").trim();
+                        if (!/^https?:\/\//i.test(instanceUrl)) instanceUrl = `https://${instanceUrl}`;
+                        try {
+                            const host = new URL(instanceUrl).hostname.toLowerCase()
+                                .replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
+                                .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                                .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
+                                .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
+                            instanceUrl = `https://${host}`;
+                        } catch {
+                            // Keep it as entered: the token request then reports the problem
+                        }
 
                         const data = `grant_type=client_credentials&client_id=${encodeURIComponent(consumerKey)}&client_secret=${encodeURIComponent(consumerSecret)}`;
 
@@ -89,7 +103,7 @@ export const createCaseNode = createNodeDescriptor({
                         const queryResponse = await api.httpRequest({
                             method: "GET",
                             url: `${instanceUrl}/services/data/v56.0/query?q=${encodeURIComponent(
-                                "SELECT Id, MasterLabel FROM CaseStatus"
+                                "SELECT Id, MasterLabel, ApiName FROM CaseStatus"
                             )}`,
                             headers: {
                                 Authorization: `Bearer ${authResponse?.data?.access_token}`,
@@ -101,7 +115,8 @@ export const createCaseNode = createNodeDescriptor({
                         // Step 3: Map statuses to "options array"
                         return statuses.map((status: ISalesforceCaseStatus) => ({
                             label: status.MasterLabel,
-                            value: status.Id,
+                            // Case.Status takes the API name, which can differ from the label
+                            value: status.ApiName || status.MasterLabel,
                         }));
                     } catch (error) {
                         const errorMessage = error instanceof Error
@@ -126,7 +141,20 @@ export const createCaseNode = createNodeDescriptor({
                 dependencies: ["oauthConnection"],
                 resolverFunction: async ({ api, config }) => {
                     try {
-                        const { consumerKey, consumerSecret, instanceUrl }: ICreateCaseParams["config"]["oauthConnection"] = config.oauthConnection;
+                        const { consumerKey, consumerSecret, instanceUrl: rawInstanceUrl }: ICreateCaseParams["config"]["oauthConnection"] = config.oauthConnection;
+                        // Resolvers run in isolation, so the URL is normalised here the same way as in authenticate()
+                        let instanceUrl = String(rawInstanceUrl ?? "").trim();
+                        if (!/^https?:\/\//i.test(instanceUrl)) instanceUrl = `https://${instanceUrl}`;
+                        try {
+                            const host = new URL(instanceUrl).hostname.toLowerCase()
+                                .replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
+                                .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                                .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
+                                .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
+                            instanceUrl = `https://${host}`;
+                        } catch {
+                            // Keep it as entered: the token request then reports the problem
+                        }
 
                         // Step 1: Authenticate with Salesforce using OAuth2
                         const data = `grant_type=client_credentials&client_id=${encodeURIComponent(consumerKey)}&client_secret=${encodeURIComponent(consumerSecret)}`;

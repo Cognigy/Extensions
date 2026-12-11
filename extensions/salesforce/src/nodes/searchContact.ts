@@ -69,7 +69,20 @@ export const searchContactNode = createNodeDescriptor({
                 dependencies: ["oauthConnection"],
                 resolverFunction: async ({ api, config }) => {
                     try {
-                        const { consumerKey, consumerSecret, instanceUrl }: ISearchContactParams["config"]["oauthConnection"] = config.oauthConnection;
+                        const { consumerKey, consumerSecret, instanceUrl: rawInstanceUrl }: ISearchContactParams["config"]["oauthConnection"] = config.oauthConnection;
+                        // Resolvers run in isolation, so the URL is normalised here the same way as in authenticate()
+                        let instanceUrl = String(rawInstanceUrl ?? "").trim();
+                        if (!/^https?:\/\//i.test(instanceUrl)) instanceUrl = `https://${instanceUrl}`;
+                        try {
+                            const host = new URL(instanceUrl).hostname.toLowerCase()
+                                .replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
+                                .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
+                                .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
+                                .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
+                            instanceUrl = `https://${host}`;
+                        } catch {
+                            // Keep it as entered: the token request then reports the problem
+                        }
 
                         // Step 1: Authenticate with Salesforce using OAuth2
                         const data = `grant_type=client_credentials&client_id=${encodeURIComponent(consumerKey)}&client_secret=${encodeURIComponent(consumerSecret)}`;
@@ -200,7 +213,8 @@ export const searchContactNode = createNodeDescriptor({
     dependencies: {
         children: [
             "onFoundContact",
-            "onNotFoundContact"
+            "onNotFoundContact",
+            "onErrorContact"
         ]
     },
     function: async ({ cognigy, config, childConfigs }: ISearchContactParams) => {
@@ -208,35 +222,67 @@ export const searchContactNode = createNodeDescriptor({
         const { contactField, contactFieldValue, oauthConnection, storeLocation, contextKey, inputKey } = config;
 
         try {
-
             const salesforceConnection = await authenticate(oauthConnection);
 
-            const soql: string = `SELECT FIELDS(All) FROM Contact WHERE ${contactField} LIKE '${contactFieldValue}' LIMIT 200`;
-            const record = await salesforceConnection.query(soql, { autoFetch: true, maxFetch: 1 });
-
-            if (record.records.length === 0) {
-                const onEmptyQueryResultsChild = childConfigs.find(child => child.type === "onNotFoundContact");
-                api.setNextNode(onEmptyQueryResultsChild.id);
-            } else {
-                const onFoundQueryResultsChild = childConfigs.find(child => child.type === "onFoundContact");
-                api.setNextNode(onFoundQueryResultsChild.id);
+            // The field name is placed in the query as an identifier, so only allow API names.
+            if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(contactField ?? ""))) {
+                throw new Error(`Invalid Contact field "${contactField}". Use the field's API name, e.g. Email or Customer_Number__c.`);
             }
 
-            if (storeLocation === "context") {
-                api.addToContext(contextKey, record?.records[0], "simple");
+            // Escape single quotes to prevent SOQL injection.
+            const escapedValue = contactFieldValue.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+
+            // Step 1: Find the contact ID using the specified field
+            // Note: LIMIT 1 is used here because only one record is ever stored (records[0]).
+            // sobject.retrieve() is used in Step 2 to return all standard and custom fields
+            // without requiring the "View All Data" permission that FIELDS(All) demands.
+            // LIKE as in earlier versions, so values with % or _ wildcards (e.g. %@example.com) keep working
+            const soql: string = `SELECT Id FROM Contact WHERE ${contactField} LIKE '${escapedValue}' ORDER BY CreatedDate DESC LIMIT 1`;
+            const result = await salesforceConnection.query(soql);
+
+            if (result.records.length === 0) {
+                const onNotFoundChild = childConfigs.find(child => child.type === "onNotFoundContact");
+                api.setNextNode(onNotFoundChild.id);
+
+                // Clear the result, so a Contact from an earlier search isn't mistaken for this one
+                if (storeLocation === "context") {
+                    api.addToContext(contextKey, null, "simple");
+                } else {
+                    // @ts-ignore
+                    api.addToInput(inputKey, null);
+                }
             } else {
-                // @ts-ignore
-                api.addToInput(inputKey, record?.records[0]);
+                // Step 2: Retrieve the full contact record by ID — returns all standard and custom fields
+                const contactId = result.records[0].Id;
+                const fullContact = await salesforceConnection.sobject("Contact").retrieve(contactId);
+
+                const onFoundChild = childConfigs.find(child => child.type === "onFoundContact");
+                api.setNextNode(onFoundChild.id);
+
+                if (storeLocation === "context") {
+                    api.addToContext(contextKey, fullContact, "simple");
+                } else {
+                    // @ts-ignore
+                    api.addToInput(inputKey, fullContact);
+                }
             }
 
         } catch (error) {
-            const errorMessage = error instanceof Error
-                ? error.message
-                : JSON.stringify(error);
+            let errorMessage: string;
+            if (error instanceof Error) {
+                const axiosResponseData = (error as any)?.response?.data;
+                errorMessage = axiosResponseData
+                    ? `${error.message} — ${JSON.stringify(axiosResponseData)}`
+                    : error.message;
+            } else {
+                errorMessage = JSON.stringify(error);
+            }
             api.log("error", `searchContact execution failed: ${errorMessage}`);
 
-            const onErrorChild = childConfigs.find(child => child.type === "onErrorGetCase");
-            api.setNextNode(onErrorChild.id);
+            const onErrorChild = childConfigs.find(child => child.type === "onErrorContact");
+            if (onErrorChild) {
+                api.setNextNode(onErrorChild.id);
+            }
 
             if (storeLocation === "context") {
                 api.addToContext(contextKey, errorMessage, "simple");
@@ -275,6 +321,29 @@ export const onNotFoundContact = createNodeDescriptor({
     type: "onNotFoundContact",
     parentType: "searchContact",
     defaultLabel: "On Not Found",
+    constraints: {
+        editable: false,
+        deletable: false,
+        creatable: false,
+        movable: false,
+        placement: {
+            predecessor: {
+                whitelist: []
+            }
+        }
+    },
+    appearance: {
+        color: "#cf142b",
+        textColor: "white",
+        variant: "mini",
+        showIcon: false
+    }
+});
+
+export const onErrorContact = createNodeDescriptor({
+    type: "onErrorContact",
+    parentType: "searchContact",
+    defaultLabel: "On Error",
     constraints: {
         editable: false,
         deletable: false,

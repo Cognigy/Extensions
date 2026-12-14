@@ -8,6 +8,7 @@ import type {
 	ConfluenceGetPageDescendantsResponse,
 	ConfluenceGetPageResponse,
 } from "../types";
+import { MAX_SOURCE_CHUNKS } from "./chunkLimits";
 import { ConfluenceDataParser } from "./confluenceParser";
 import { cloudSite } from "./space";
 import { splitSection } from "./split";
@@ -135,7 +136,7 @@ export async function getPageChunks(
 		const chunks = splitSection(
 			heading.content,
 			chunkSize,
-			1000 - result.length,
+			MAX_SOURCE_CHUNKS - result.length,
 		);
 		for (const chunk of chunks) {
 			result.push({

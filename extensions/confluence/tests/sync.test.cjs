@@ -471,3 +471,128 @@ test("existing configs request no labels, invalid depths abort before a listing"
 	assert.equal(urls[1].searchParams.has("include-labels"), false);
 	assert.deepEqual(sources[0].tags, ["tag"]);
 });
+
+test("an ambiguous chunk rejection reports the failing position, acknowledged writes and capacity guidance", async (t) => {
+	let writes = 0;
+	const { run, deleted } = scenario(t, {
+		api: {
+			async createKnowledgeChunk() {
+				if (++writes === 2)
+					throw new Error(
+						"Error while creating chunk in source with id private-id",
+					);
+			},
+		},
+	});
+	await assert.rejects(
+		run((_url, n) =>
+			n === 1
+				? { results: [page(1), page(2)] }
+				: n === 2
+					? detail(
+							1,
+							"/spaces/X/pages/1",
+							"<p>First</p><h2>Title</h2><p>Second</p>",
+						)
+					: detail(2),
+		),
+		(error) => {
+			assert.match(
+				error.message,
+				/Admin Center.*does not confirm.*3 prepared, 0 unchanged, 2 writes acknowledged, 1 writes rejected/,
+			);
+			assert.match(error.message, /page 1 chunk 2\/2/);
+			assert.doesNotMatch(error.message, /private-id|reported a chunk quota/);
+			return true;
+		},
+	);
+	assert.equal(writes, 3);
+	assert.deepEqual(deleted, []);
+});
+
+test("explicit quota errors survive the example limit without exposing SDK error details", async (t) => {
+	const { run, deleted } = scenario(t, {
+		api: {
+			async upsertKnowledgeSource(source) {
+				if (source.externalIdentifier === "10") return null;
+				if (source.externalIdentifier === "9")
+					throw {
+						code: "KNOWLEDGE_CHUNK_LIMIT_EXCEEDED",
+						message: "private data",
+					};
+				throw new Error("private data");
+			},
+		},
+	});
+	await assert.rejects(
+		run((_url, n) =>
+			n === 1
+				? { results: Array.from({ length: 10 }, (_, i) => page(i + 1)) }
+				: detail(n - 1),
+		),
+		(error) => {
+			assert.match(
+				error.message,
+				/reported a chunk quota limit.*Admin Center.*10 prepared, 1 unchanged.*and 1 more/,
+			);
+			assert.doesNotMatch(error.message, /private data/);
+			return true;
+		},
+	);
+	assert.deepEqual(deleted, []);
+});
+
+test("a rate limit and per-source errors are not an organization quota", () => {
+	const {
+		ChunkReport,
+	} = require("../build/knowledge-connectors/helper/chunkLimits");
+	for (const cause of [
+		new Error("Chunk rate limit exceeded"),
+		"chunk limit exceeded per source",
+		{ status: 429 },
+		null,
+	]) {
+		const report = new ChunkReport();
+		report.writeFailed(cause, true);
+		assert.doesNotMatch(report.summary(), /reported a chunk quota/);
+	}
+	for (const cause of [
+		new Error("Maximum number of Knowledge Chunks reached"),
+		"Chunk quota exhausted",
+		new Error("Organization has exceeded the Knowledge Chunk limit"),
+	]) {
+		const report = new ChunkReport();
+		report.writeFailed(cause, true);
+		assert.match(report.summary(), /reported a chunk quota/);
+	}
+});
+
+test("over 1000 chunks is a local size failure and leaves other pages usable", async (t) => {
+	const { run, sources, deleted } = scenario(t);
+	await assert.rejects(
+		run((_url, n) =>
+			n === 1
+				? { results: [page(1), page(2)] }
+				: n === 2
+					? detail(
+							1,
+							"/spaces/X/pages/1",
+							"<h2>Item</h2><p>Text</p>".repeat(1001),
+						)
+					: detail(2),
+		),
+		(error) => {
+			assert.match(
+				error.message,
+				/page 1 exceeds 1000 chunks per source.*Split the document/,
+			);
+			assert.doesNotMatch(error.message, /Admin Center/);
+			return true;
+		},
+	);
+	assert.deepEqual(
+		sources.map((s) => s.externalIdentifier),
+		["2"],
+	);
+	assert.deepEqual(deleted, []);
+});

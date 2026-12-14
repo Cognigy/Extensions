@@ -64,6 +64,8 @@ The connector validates the page list, reads up to three pages at a time and wri
 
 Invalid selection or incomplete page inventory stops the import before writing. A failed page, file or chunk write is reported at the end so other items can still be imported. The run reports counts and up to eight failed targets. A newly empty page is skipped. A previously indexed page that unexpectedly becomes empty counts as a failure. Resolve the cause and resynchronize. Check for partially written sources and confirm indexing in the store.
 
+A document over 1,000 chunks fails locally before a source write. Split it into smaller documents. On a failed chunk write, check the source ID and chunk position in the summary. **Prepared** counts chunks for sources ready to write, including unchanged sources. **Acknowledged** counts successful chunk calls, including any partial source. Rejected calls and unattempted chunks are different quantities. Only explicit quota signals are identified as such. For an ambiguous failure, check organization usage in Admin Center, validate source metadata and fix the underlying error before retrying. The connector has no API for reading the remaining license allowance.
+
 Cleanup runs only after a complete, nonempty import. A successful sync removes sources missing from this connector's inventory, including items outside a narrowed scope, inaccessible items and previously indexed PDFs when PDF import is turned off. An incomplete sync keeps earlier writes and may leave stale material. If cleanup itself fails, confirmed deletions cannot be rolled back. Review the store promptly after permission changes. **Confluence permissions are not copied to Cognigy.** Restrict access to the store and the agents that use it.
 
 ## Confluence Connection

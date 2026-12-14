@@ -1,4 +1,5 @@
 import { ConfluenceError } from "../../client";
+import { SourceChunkLimitError } from "./chunkLimits";
 
 // Keep separators with the following text until the chunk boundary is fixed.
 // Only descend into smaller units when a paragraph, line or word won't fit.
@@ -13,8 +14,7 @@ export function splitSection(
 	function emit(part: string) {
 		const value = part.trim();
 		if (!value) return;
-		if (chunks.length >= remaining)
-			throw new ConfluenceError("size", "Too many chunks in this source.");
+		if (chunks.length >= remaining) throw new SourceChunkLimitError();
 		chunks.push(value);
 	}
 

@@ -1,9 +1,9 @@
 import { ConfluenceError } from "../../client";
 import type { PdfAttachment } from "./attachments";
+import { MAX_SOURCE_CHUNKS, SourceChunkLimitError } from "./chunkLimits";
 import type { ChunkContent, Page } from "./utils";
 
 const MAX_PAGES = 500;
-const MAX_CHUNKS = 1000;
 
 function limit(message: string): never {
 	throw new ConfluenceError("size", message);
@@ -30,7 +30,7 @@ function splitText(text: string, capacity: number): string[] {
 		const last = rest.charCodeAt(end - 1);
 		if (last >= 0xd800 && last <= 0xdbff) end--;
 		parts.push(rest.slice(0, end).trimEnd());
-		if (parts.length >= MAX_CHUNKS) limit("PDF exceeds the chunk limit.");
+		if (parts.length >= MAX_SOURCE_CHUNKS) throw new SourceChunkLimitError();
 		rest = rest.slice(end).trimStart();
 	}
 	if (rest) parts.push(rest);
@@ -98,8 +98,8 @@ export async function pdfChunks(
 				if (!content) continue;
 				const prefix = `${Array.from(page.title).slice(0, 180).join("")}\n${file.title} (p. ${n})\n`;
 				for (const section of splitText(content, 2000 - prefix.length)) {
-					if (result.length >= MAX_CHUNKS)
-						limit("PDF exceeds the chunk limit.");
+					if (result.length >= MAX_SOURCE_CHUNKS)
+						throw new SourceChunkLimitError();
 					result.push({
 						text: prefix + section,
 						data: {

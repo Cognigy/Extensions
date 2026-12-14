@@ -1,7 +1,12 @@
 import type { IKnowledge } from "@cognigy/extension-tools";
-import { asError, type Client, ConfluenceError, malformed } from "../client";
+import { asError, type Client, malformed } from "../client";
 import { pageLabels, sourceTagsWithLabels } from "../labels";
 import { downloadPdf, listPdfs } from "./helper/attachments";
+import {
+	ChunkReport,
+	MAX_SOURCE_CHUNKS,
+	SourceChunkLimitError,
+} from "./helper/chunkLimits";
 import { pdfChunks, pdfSource } from "./helper/pdf";
 import {
 	type ChunkContent,
@@ -38,9 +43,16 @@ export async function syncPages({
 	const pdfs = { written: 0, unchanged: 0, failed: 0 };
 	const errors: string[] = [];
 	const textless = new Set<string>();
+	const report = new ChunkReport();
 
 	function recordError(target: string, stage: string, error: unknown) {
 		if (errors.length >= 8) return;
+		if (error instanceof SourceChunkLimitError) {
+			errors.push(
+				`${target} exceeds ${MAX_SOURCE_CHUNKS} chunks per source. Split the document before resyncing`,
+			);
+			return;
+		}
 		const { category, httpStatus } = asError(error);
 		const reason = httpStatus
 			? ` HTTP ${httpStatus}`
@@ -60,9 +72,10 @@ export async function syncPages({
 		stats: typeof pdfs,
 	) {
 		let stage = "source write";
+		let writingChunks = false;
 		try {
-			if (chunks.length > 1000)
-				throw new ConfluenceError("size", "Too many chunks in this source.");
+			if (chunks.length > MAX_SOURCE_CHUNKS) throw new SourceChunkLimitError();
+			report.prepared += chunks.length;
 			const result = await api.upsertKnowledgeSource({
 				name,
 				description: `Data from ${name}`,
@@ -76,20 +89,25 @@ export async function syncPages({
 					configuredTags,
 				),
 			});
-			if (result === null) stats.unchanged++;
-			else {
+			if (result === null) {
+				stats.unchanged++;
+				report.unchanged += chunks.length;
+			} else {
+				writingChunks = true;
 				for (const [index, chunk] of chunks.entries()) {
 					stage = `chunk ${index + 1}/${chunks.length} (${chunk.text.length} chars) write`;
 					await api.createKnowledgeChunk({
 						knowledgeSourceId: result.knowledgeSourceId,
 						...chunk,
 					});
+					report.acknowledged++;
 				}
 				stats.written++;
 			}
 			updated.add(id);
 		} catch (error) {
 			stats.failed++;
+			report.writeFailed(error, writingChunks);
 			recordError(target, stage, error);
 		}
 	}
@@ -195,7 +213,7 @@ export async function syncPages({
 			? ` PDFs had ${pdfs.written} written, ${pdfs.unchanged} unchanged, ${pdfs.failed} errors.`
 			: "";
 		throw new Error(
-			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo} Cleanup skipped. ${errors.join(", ")}${omitted}.${warning ? ` ${warning}` : ""}`,
+			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo}${report.summary()} Cleanup skipped. ${errors.join(", ")}${omitted}.${warning ? ` ${warning}` : ""}`,
 		);
 	}
 	if (!updated.size && textless.size) return;

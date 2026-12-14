@@ -1,118 +1,77 @@
-﻿# Atlassian Confluence
+# Atlassian Confluence
 
-Integrates Cognigy.AI with Confluence (https://www.atlassian.com/software/confluence)
+Connect [Confluence](https://www.atlassian.com/software/confluence) to Cognigy.AI 2026.5.0 or later. Use the [Knowledge Connector](#confluence-knowledge-connectors) for synchronization or the [Flow Nodes](#confluence-flow-nodes) to look up live content. Both use a [Confluence Connection](#confluence-connection).
 
-Confluence is a popular collaboration tool that allows teams to work together by writing knowledge articles, how-to's, and other guides. By integrating Confluence with Cognigy.AI, you can create Cognigy AI Agents that can search through your Confluence knowledge base and provide users with context-aware responses. The Confluence Extension provides [Knowledge Connectors](#confluence-knowledge-connectors) and [Flow Nodes](#confluence-flow-nodes).
+## Upgrading from 6.0.0
 
-## Table of Contents
-- [Confluence Knowledge Connectors](#confluence-knowledge-connectors)
-- [Confluence Flow Nodes](#confluence-flow-nodes)
-- [Confluence Connection](#confluence-connection)
+Existing connections, nodes and connectors retain their identifiers. The gateway, label and PDF toggles default to off. Keep the Space Key empty to retain an existing page or folder selection. Review the configured HTTPS site before the first sync. Updated hashing and chunking can trigger a one-time reindex. Allow enough Knowledge Chunk capacity for the first run.
 
----
-## Confluence Knowledge Connectors
-
-The Confluence Knowledge Connector allows you to connect to Confluence and retrieve data from its pages or folders. This Knowledge Connector adds Knowledge Sources based on the pages retrieved from Confluence. The Extension transforms Confluence's HTML output into structured Markdown. This conversion process supports custom transformation rules and plugins, enabling precise handling of Confluence-specific elements such as macros, panels, and structured content blocks.
-
-Starting with version 6.0.0, the Knowledge Connector also supports knowledge synchronization. Knoweldge synchornization is available in Cognigy.AI 2026.5.0 and later versions. This Knowledge Connector uses `upsertKnowledgeSource` to determine whether a source needs to be re-ingested and to skip sources that are already up to date. Also, if you delete files or folders that were imported with this Knowledge Connector from Confluence, they are also deleted from Cognigy.AI.
-
-### Heading-Based Chunking
-
-Content is automatically divided into Knowledge Chunks based on the heading hierarchy in Confluence. The chunking behavior is the following:
-- **H1, H2**: Start new Knowledge Chunks
-- **H3, H4, H5, H6**: Include in the current Knowledge Chunk
-
-If a Knowledge Chunk exceeds the default max length of 2000 characters, it will be further divided into smaller chunks.
-
-### Supported Confluence Content Types
-
-- Plain and formatted text
-- Tables
-- Bulleted and numbered lists
-- Panels (info, warning, error, success)
-- Expandable sections
-- Task lists
-- Alternative text of images
-
-### Fields
-
-**Connection:**
-Connection field as defined in [Connection](#confluence-connection)
-
-**Confluence URL:**
-URL of the Confluence page or folder to be extracted
-
-**Extract Descendants:**
-When enabled, extracts content from the specified page and all its descendant pages. When disabled, extracts only the specified page content. This setting applies only to individual page URLs. For folder URLs, all pages within the folder are always extracted.
-
-**Source Tags:**
-Sets the tags that you want to associate with each Knowledge Source
-
-**Note:** The connector uses the following MIT-licensed libraries: [`turndown`](https://www.npmjs.com/package/turndown), [`langchain`](https://www.npmjs.com/package/langchain)
-
----
+Saved Search and Get All Pages nodes without the new fields retain storage HTML, the original output shape and their previous ordering when the response fits. Search uses the provider's default batch size in this case. Get All Pages returns at most 100 pages and the serialized result limit is 450,000 bytes. Recheck these limits when migrating flows that expected unbounded output. Saving new content settings can select the smaller limits below.
 
 ## Confluence Flow Nodes
 
-### Node: Search
+| Node | Default key | Behavior |
+| --- | --- | --- |
+| Test Connection | confluence.connectionTest | Separate profile, space list and page list checks. No account data is returned. |
+| Get Spaces | confluence.spaces | Up to 25 spaces by default, configurable from 1 to 100. Returns results, size, hasMore and nextCursor. Pass nextCursor in Cursor to continue. |
+| Inspect Tree | confluence.tree | A numeric space ID lists pages with parentId and parentType where available. A full page or folder URL lists descendants. Use nextCursor for further results. This node reads metadata only. |
+| Get Page | confluence.page | Enter a numeric ID, a full URL containing /pages/ID or a viewpage.action URL with pageId. Requests always use the selected Connection. |
+| Get Child Pages | confluence.childPages | Lists direct child pages by parent page ID or URL. Other item types are skipped. A cursor can lead to an empty final batch when only non-page items remain. |
+| Get Attachments | confluence.attachments | Lists the page's attachment metadata and site links. Uses authenticated viewer access for downloads. File bodies are never downloaded by the node. |
+| Get All Pages | confluence.pages | Returns an array of pages. One or more comma-separated space keys are required. The existing field key space is preserved. |
+| Search | confluence.result | Returns the CQL search response. A blank Space Keys filter searches all spaces visible to the account. |
 
-This Node allows Cognigy to search through a specific Confluence workspace based on an input text. The `SearchInput` field can be filled with anything ranging from repeating what the user just said (e.g. {{ci.text}} ) to specific key phrases.
+Use **Input** (default) or **Context** in Storage Option. New Search and Get All Pages configurations default to five pages, with a maximum of 100. Search reads one search batch. Nodes with no sort setting keep ID order. Search offers relevance as an option and defaults to ID order. Search and Get All Pages support title, modification date, ID and the Confluence default order. Labels matches any of the comma-separated Confluence labels. Get Child Pages and Get Attachments default to 25 and provide nextCursor for continuation. Get All Pages follows continuation cursors up to the configured overall limit. Get Spaces and Get All Pages deduplicate IDs while paging. Use a URL relative to the Confluence site if the API omits the site origin from its links.
 
-**Response JSON Structure**
+Use **Content Format** on Search, Get All Pages or Get Page. Choose Metadata only, Plain Text, Markdown, HTML or the existing Include Page Content setting. Search stores converted output in body.plainText.value or body.markdown.value. Get Page and Get All Pages use textBody or markdownBody. Plain Text and Markdown process up to one million code points of storage per page before applying the output limit. Turn on **Include Labels** in Get Page to retrieve shared labels independently of the content format.
 
-```json
-{
-  "confluence": {
-    "results": [
-      {
-        "id": "229450",
-        "type": "page",
-        "status": "current",
-        "title": "Printer does not work",
-        "macroRenderedOutput": {
+**Include Page Content** defaults to on for Search and Get All Pages and off for Get Page. When enabled the default maximum is 5,000 Unicode code points per page, including Confluence storage markup. Search stores this in body.storage.value. Get Page and Get All Pages use htmlBody. When shortened, markup may be incomplete. Content can be omitted to stay within the 450,000-byte serialized result limit. Check contentTruncated and Debug Mode before using partial results.
 
-        },
-        "body": {
-          "storage": {
-            "value": "<h2>Solution</h2><ac:structured-macro ac:name=\"note\" ac:schema-version=\"1\" ac:macro-id=\"1943ffc0-d5dd-4fc4-8b73-610f6e0b7546\"><ac:rich-text-body><p>PLEASE NOTE: all printers will be replaced by HP DeskJets from August 2019 onwards"
-          }
-        }
-      }
-    ]
-  }
-}
-```
+Enable **Debug Mode** to write the latest diagnostic summary to confluence.debug in the same location as the result. Reserve this path for diagnostics. The report excludes credentials, query text and page content. An empty array with HTTP 200 means no visible matches were returned. The profile probe can be inconclusive if the profile endpoint is unavailable. The Test Connection result reports the three checks separately. A list check can succeed with zero visible records.
 
-**Please Note** : The response object gives back an array of results. If one or more results have been found, the relevant HTML is also returned. This can be used to render the output in the front-end webchat.
+JSON GET requests have a six-second per-attempt limit. Each Flow Node shares a 17-second request budget. Background imports use a separate budget per GET. HTTP 429, 502, 503 and 504 may be retried twice within budget, respecting Retry-After. Writes to Knowledge AI are never retried automatically by this extension.
 
-### Node: Get All Pages
+## Confluence Knowledge Connectors
 
-This Node returns all pages within a specific Confluence space. In order to get the result, you need to have the key of a space. In most cases, this is a three-character identifier, such as COG or GEN. For example, you can find the key in the Confluence URL of a space: `https://domain.atlassian.net/wiki/spaces/   GEN   /overview` -> key = GEN
+Create a Confluence Knowledge Connector in a Knowledge Store. Start with one visible page and review the imported sources before scheduling synchronization. Keep the connection and source on the same tenant.
 
-**Response JSON Structure**
+| Import | Confluence URL | Space Key | Scope |
+| --- | --- | --- | --- |
+| Single page | `https://example.atlassian.net/wiki/spaces/DOC/pages/123` | Empty | Turn **Extract Descendants** off. |
+| Page tree | Same as above | Empty | Turn **Extract Descendants** on (default). Includes the starting page. |
+| Folder | `https://example.atlassian.net/wiki/spaces/DOC/folder/456` | Empty | Always reads descendants of the folder. |
+| Whole space | `https://example.atlassian.net` | `DOC` | All visible current pages across all levels, including separate roots. |
 
-```json
-{
-  "confluenceResult": [
-    {
-        "id": "262277",
-        "type": "page",
-        "status": "current",
-        "title": "IT HELP DESK",
-        "webLink": "...",
-        "htmlBody": "..."
-    }
-  ]
-}
-```
+For a tree or folder, **Maximum Depth** is 1–5 levels (default 5). Only pages become sources. For a space, depth and the descendants toggle have no effect. Use one key per connector. Do not combine a key with a page or folder URL. With a configured Domain, the space URL can be blank if the original site is known or provided by Confluence in the response links. Supply the site URL to ensure usable citations.
 
- **Please Note** : The response object gives back an array of results. If one or more results have been found, the relevant HTML is also returned. This can be used to render the output in the front-end webchat.
+**Use Atlassian Cloud Gateway** is off by default. For a scoped token, enable this option. An explicit gateway Domain takes precedence. Otherwise the connector looks up the Cloud ID anonymously on the original Atlassian Cloud site. For direct authentication, disable the toggle and use the matching site Domain.
 
----
+### Text and tags
 
-# Confluence Connection
+The connector converts storage markup to Markdown using [Turndown](https://www.npmjs.com/package/turndown). It handles formatted text, tables, lists, panels, expandable sections, tasks and image captions. H1 and H2 start sections. The page title and heading hierarchy count toward the 2,000-character chunk limit. Long sections split at paragraph, line, word and then character boundaries. A source may contain at most 1,000 chunks. See [Cognigy Knowledge Chunks](https://docs.cognigy.com/ai/agents/develop/knowledge-ai/knowledge-chunk/knowledge-chunk).
 
-This module needs a CognigySecret to be defined and passed to the Extension Node and/or Knowledge Connector. A CognigySecret can be added to any Cognigy Project and allows for the encryption of sensitive data. The secret must have the following keys:
-- **domain:** The base URL of your Confluence application i.e, https://xyz.atlassian.net. This field is not required for the Knowledge Connectors
-- **username:** Your Confluence account email address bob@sample.com
-- **key:** Can be generated within your Confluence account. Click [here](https://confluence.atlassian.com/cloud/api-tokens-938839638.html) for instructions.
+**Source Tags** apply to every source from this connector. **Sync Confluence Labels to Source Tags** is off by default. When enabled it combines shared global labels from each page with the configured tags. The connector lowercases label text, removes accents, replaces unsupported characters with hyphens and removes duplicates. An unusable label, lookup error or more than 50 distinct tags fails that page and skips its PDFs. Removing a label removes its tag at the next successful update unless another label or fixed tag still supplies it. Disabling label sync restores configured tags. Manual edits to individual source tags may be overwritten.
+
+### PDF attachments
+
+**Include PDF Attachments** is off by default. Enable it to import every current PDF attached to an included page, including files that are not embedded. A page with only a file macro can still produce PDF sources. Each file becomes a separate source with the parent page's tags. Chunks contain the file name, PDF page number, preview URL and parent page URL. Source identity uses both page and attachment IDs. A download is pinned to the listed file version when available.
+
+The connector uses [unpdf](https://www.npmjs.com/package/unpdf) to extract embedded text. It performs no OCR. Pages without text in an otherwise readable PDF are skipped. Image-only, encrypted, corrupt or oversized files count as failures. Limits per file are 10 MiB, 500 PDF pages and 1,000 chunks. Download and extraction each have a 30-second budget. Extraction checks elapsed time between operations and cannot interrupt a single long parser operation. Import only trusted files. PDF processing adds requests, runtime and indexed chunks. Each sync downloads eligible attachments again to determine whether their extracted content changed.
+
+### Synchronization and recovery
+
+The connector validates the page list, reads up to three pages at a time and writes sources sequentially. A content hash covers source name, configured tags, text and chunk metadata. [Cognigy upserts](https://docs.cognigy.com/ai/for-developers/knowledge-connector/upsertKnowledgeSource) can refresh labels without rewriting unchanged chunks.
+
+Invalid selection or incomplete page inventory stops the import before writing. A failed page, file or chunk write is reported at the end so other items can still be imported. The run reports counts and up to eight failed targets. A newly empty page is skipped. A previously indexed page that unexpectedly becomes empty counts as a failure. Resolve the cause and resynchronize. Check for partially written sources and confirm indexing in the store.
+
+Cleanup runs only after a complete, nonempty import. A successful sync removes sources missing from this connector's inventory, including items outside a narrowed scope, inaccessible items and previously indexed PDFs when PDF import is turned off. An incomplete sync keeps earlier writes and may leave stale material. If cleanup itself fails, confirmed deletions cannot be rolled back. Review the store promptly after permission changes. **Confluence permissions are not copied to Cognigy.** Restrict access to the store and the agents that use it.
+
+## Confluence Connection
+
+Store the account email and its API token in the Connection's **Email** and **Key** fields. Configure a trusted HTTPS **Domain** without a trailing `/wiki`. Flow Nodes use the configured Domain. For a scoped token use `https://api.atlassian.com/ex/confluence/{cloudId}`. For supported direct authentication use the site, for example `https://example.atlassian.net`. Never embed credentials in URLs or Flow fields.
+
+Grant the service account view access only to the intended spaces, pages and attachments. For a scoped token check the permissions for the operations you enable. Relevant granular read scopes include [pages](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-page/) (`read:page:confluence`), [spaces](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space/) (`read:space:confluence`), [descendants](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-descendants/) (`read:hierarchical-content:confluence`) and [attachments](https://developer.atlassian.com/cloud/confluence/rest/v1/api-group-content---attachments/#api-wiki-rest-api-content-id-child-attachment-attachmentid-download-get) (`read:attachment:confluence`). These are operation-specific examples. Search and additional probes may need other scopes.
+
+## Build and tests
+
+Use Node.js 22.22.0 or later, npm 11.9.0 or later and tar in a fresh source directory. Run `npm ci` and `npm run build`. The latter runs type checking, lint, compilation, mocked tests, compatibility checks and packaging. Upload only `confluence.tar.gz` using Update for an existing installation. Tests use synthetic data and generated PDF documents. They do not connect to a tenant.

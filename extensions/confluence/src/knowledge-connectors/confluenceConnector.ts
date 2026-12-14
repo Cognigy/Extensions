@@ -1,16 +1,43 @@
 import { createKnowledgeConnector } from "@cognigy/extension-tools";
 import {
-	type auth,
-	calculateContentHash,
-	getPageChunks,
-	getPages,
-} from "./helper/utils";
+	Client,
+	type Connection,
+	discoverGateway,
+	invalid,
+	normalizeDomain,
+	parseHttps,
+} from "../client";
+import { getSpacePages } from "./helper/space";
+import { getPages } from "./helper/utils";
+import { syncPages } from "./sync";
 
+async function resolveBase(
+	site: URL,
+	domain: string | undefined,
+	useGateway: boolean,
+) {
+	const cloud = /^[a-z0-9-]+\.atlassian\.net$/i.test(site.host);
+	const base = domain?.trim() ? normalizeDomain(domain) : undefined;
+	const isGateway = base && new URL(base).hostname === "api.atlassian.com";
+	if (!useGateway) {
+		if ((base && new URL(base).origin !== site.origin) || (!base && !cloud))
+			invalid(
+				"Direct mode requires the configured site. Enable the gateway for a gateway Domain.",
+			);
+		return base ?? site.origin;
+	}
+	if (!cloud)
+		invalid("Use the original https://<site>.atlassian.net Confluence URL.");
+	if (isGateway) return base;
+	if (base && new URL(base).origin !== site.origin)
+		invalid("The configured site and Confluence URL must match.");
+	return discoverGateway(site);
+}
 export const confluenceConnector = createKnowledgeConnector({
 	type: "confluenceConnector",
 	label: "Confluence",
 	summary:
-		"Creates Knowledge Sources based on information extracted from Confluence.",
+		"Import a page, folder or entire Confluence space and optionally its PDF attachments.",
 	fields: [
 		{
 			key: "connection",
@@ -25,8 +52,26 @@ export const confluenceConnector = createKnowledgeConnector({
 			key: "confluenceUrl",
 			label: "Confluence URL",
 			type: "text",
-			params: { required: true },
-			description: "The URL of the Confluence page or folder to import.",
+			params: { required: false },
+			description:
+				"For a page or folder, enter its original URL and leave Space Key blank. For a space use only the site URL, e.g. https://example.atlassian.net. Optional with a configured Domain and Space Key.",
+		},
+		{
+			key: "spaceKey",
+			label: "Space Key",
+			type: "text",
+			params: { required: false },
+			description:
+				"Optional. One space key imports all visible current pages, regardless of depth. Do not combine with a page or folder URL. Changing scope can remove sources after a successful sync.",
+		},
+		{
+			key: "useCloudGateway",
+			label: "Use Atlassian Cloud Gateway",
+			type: "toggle",
+			params: { required: false },
+			defaultValue: false,
+			description:
+				"Use the gateway from Domain or discover the Cloud ID automatically. Leave off for direct site authentication.",
 		},
 		{
 			key: "descendants",
@@ -35,7 +80,34 @@ export const confluenceConnector = createKnowledgeConnector({
 			params: { required: true },
 			defaultValue: true,
 			description:
-				"Extract all child pages under the parent page. For folders, descendants are always extracted.",
+				"Include descendant pages. Always enabled for folders. Ignored for Space Key.",
+		},
+		{
+			key: "maxDepth",
+			label: "Maximum Depth",
+			type: "number",
+			params: { required: false },
+			defaultValue: 5,
+			description:
+				"Read 1 to 5 levels below the page or folder. Ignored for Space Key. Reducing the depth can remove previously imported sources on a successful sync.",
+		},
+		{
+			key: "includePdfs",
+			label: "Include PDF Attachments",
+			type: "toggle",
+			params: { required: false },
+			defaultValue: false,
+			description:
+				"Import the text of each attached PDF as a separate source with the page's tags. Up to 10 MiB and 500 pages per file. No OCR. Turning this off removes PDF sources on the next complete sync.",
+		},
+		{
+			key: "syncLabels",
+			label: "Sync Confluence Labels to Source Tags",
+			type: "toggle",
+			params: { required: false },
+			defaultValue: false,
+			description:
+				"Combine each page's global labels with the Source Tags below. Removed labels disappear at the next successful update. Maximum 50 unique tags per source.",
 		},
 		{
 			key: "sourceTags",
@@ -48,58 +120,57 @@ export const confluenceConnector = createKnowledgeConnector({
 	] as const,
 	function: async ({ config, api, sources: currentSources }) => {
 		const { connection, confluenceUrl, descendants, sourceTags } = config;
-		const { email, key } = connection as { email: string; key: string };
-		const auth: auth = { username: email, password: key };
-
-		// Parse Confluence URL and prepare baseUrl
-		const url = new URL(confluenceUrl as string);
-		const baseUrl = `${url.protocol}//${url.host}`;
-
-		// Fetch all page ids to parse
-		const pageIds = await getPages(baseUrl, url, auth, descendants);
-		const updatedSources = new Set<string>();
-
-		// Iterate over each page
-		for (const page of pageIds) {
-			// Fetch chunks for each page
-			const chunks = await getPageChunks(baseUrl, auth, page.id, page.title);
-
-			// Create or update knowledge source
-			const result = await api.upsertKnowledgeSource({
-				name: page.title,
-				description: `Data from ${page.title}`,
-				tags: sourceTags,
-				chunkCount: chunks.length,
-				externalIdentifier: page.id,
-				contentHashOrTimestamp: calculateContentHash(chunks),
-			});
-			updatedSources.add(page.id);
-
-			if (result === null) {
-				// Source already up-to-date
-				continue;
-			}
-
-			// Add chunks to new or updated source
-			for (const chunk of chunks) {
-				await api.createKnowledgeChunk({
-					knowledgeSourceId: result.knowledgeSourceId,
-					...chunk,
-				});
+		const credentials = connection as Connection;
+		const key = config.spaceKey?.trim() ?? "";
+		const rawUrl = confluenceUrl?.trim() ?? "";
+		const gateway = config.useCloudGateway === true;
+		if (!key && !rawUrl) invalid("Enter a page or folder URL or a Space Key.");
+		const url = rawUrl ? parseHttps(rawUrl) : undefined;
+		if (
+			key &&
+			url &&
+			(!/^\/(?:wiki\/?)?$/.test(url.pathname) || url.search || url.hash)
+		) {
+			invalid(
+				"For Space Key import, use the site URL only. Clear Space Key to import a page or folder.",
+			);
+		}
+		let domain: string;
+		let site = url?.origin;
+		if (url) {
+			domain = await resolveBase(url, credentials?.domain, gateway);
+		} else {
+			const configured = normalizeDomain(credentials?.domain);
+			const base = new URL(configured);
+			if (base.hostname === "api.atlassian.com") {
+				if (!gateway)
+					invalid("Enable Use Atlassian Cloud Gateway for a gateway Domain.");
+				domain = configured;
+			} else {
+				site = base.origin;
+				domain = gateway ? await discoverGateway(base) : configured;
 			}
 		}
 
-		// Clean up superseded sources
-		for (const source of currentSources) {
-			if (
-				updatedSources.has(source.externalIdentifier) ||
-				!source.externalIdentifier
-			) {
-				continue;
-			}
-			await api.deleteKnowledgeSource({
-				knowledgeSourceId: source.knowledgeSourceId,
-			});
-		}
+		const client = new Client({ ...credentials, domain });
+		const depth =
+			config.maxDepth == null || String(config.maxDepth).trim() === ""
+				? 5
+				: Number(config.maxDepth);
+		const pages = key
+			? await getSpacePages(client, key)
+			: await getPages(client, url, descendants, depth);
+		if (key && site && pages[0]?.site && pages[0].site !== site)
+			invalid("Space and Confluence URL refer to different sites.");
+		await syncPages({
+			client,
+			pages,
+			site,
+			api,
+			currentSources,
+			syncLabels: config.syncLabels === true,
+			includePdfs: config.includePdfs === true,
+			configuredTags: sourceTags ?? [],
+		});
 	},
 });

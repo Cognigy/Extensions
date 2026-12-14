@@ -1,0 +1,207 @@
+import type { IKnowledge } from "@cognigy/extension-tools";
+import { asError, type Client, ConfluenceError, malformed } from "../client";
+import { pageLabels, sourceTagsWithLabels } from "../labels";
+import { downloadPdf, listPdfs } from "./helper/attachments";
+import { pdfChunks, pdfSource } from "./helper/pdf";
+import {
+	type ChunkContent,
+	calculateContentHash,
+	getPageChunks,
+	type Page,
+	readPage,
+} from "./helper/utils";
+
+interface SyncOptions {
+	client: Client;
+	pages: Page[];
+	site?: string;
+	syncLabels: boolean;
+	includePdfs: boolean;
+	configuredTags: string[];
+	api: IKnowledge.KnowledgeApi;
+	currentSources: IKnowledge.KnowledgeSource[];
+}
+
+export async function syncPages({
+	client,
+	pages,
+	site,
+	syncLabels,
+	includePdfs,
+	configuredTags,
+	api,
+	currentSources,
+}: SyncOptions) {
+	const updated = new Set<string>();
+	const previous = new Set(currentSources.map((s) => s.externalIdentifier));
+	const counts = { written: 0, unchanged: 0, empty: 0, failed: 0 };
+	const pdfs = { written: 0, unchanged: 0, failed: 0 };
+	const errors: string[] = [];
+
+	function recordError(target: string, stage: string, error: unknown) {
+		if (errors.length >= 8) return;
+		const { category, httpStatus } = asError(error);
+		const reason = httpStatus
+			? ` HTTP ${httpStatus}`
+			: category === "unexpected"
+				? ""
+				: ` (${category})`;
+		errors.push(`${target} ${stage} failed${reason}`);
+	}
+
+	// A rejected write may already have reached Cognigy. Never replay a chunk in the same run.
+	async function write(
+		id: string,
+		name: string,
+		chunks: ChunkContent[],
+		tags: string[],
+		target: string,
+		stats: typeof pdfs,
+	) {
+		let stage = "source write";
+		try {
+			if (chunks.length > 1000)
+				throw new ConfluenceError("size", "Too many chunks in this source.");
+			const result = await api.upsertKnowledgeSource({
+				name,
+				description: `Data from ${name}`,
+				tags,
+				chunkCount: chunks.length,
+				externalIdentifier: id,
+				// Synced labels are sent with every upsert, independently of page content.
+				contentHashOrTimestamp: calculateContentHash(
+					chunks,
+					name,
+					configuredTags,
+				),
+			});
+			if (result === null) stats.unchanged++;
+			else {
+				for (const [index, chunk] of chunks.entries()) {
+					stage = `chunk ${index + 1}/${chunks.length} (${chunk.text.length} chars) write`;
+					await api.createKnowledgeChunk({
+						knowledgeSourceId: result.knowledgeSourceId,
+						...chunk,
+					});
+				}
+				stats.written++;
+			}
+			updated.add(id);
+		} catch (error) {
+			stats.failed++;
+			recordError(target, stage, error);
+		}
+	}
+
+	// Validate the full inventory before this function. Bound parallel reads and
+	// process writes and PDF documents one at a time to limit peak memory.
+	const batchSize = 3;
+	for (let start = 0; start < pages.length; start += batchSize) {
+		const batch = pages.slice(start, start + batchSize);
+		const results = await Promise.allSettled(
+			batch.map((page) => readPage(client, page, site, syncLabels)),
+		);
+		for (const [position, page] of batch.entries()) {
+			const target = `page ${page.id.slice(0, 64)}`;
+			let stage = "read/parse";
+			const read = results[position];
+			let tags = configuredTags;
+			if (read.status === "rejected") {
+				counts.failed++;
+				recordError(target, stage, read.reason);
+				continue;
+			}
+			if (syncLabels) {
+				try {
+					stage = "label retrieval";
+					const labels = await pageLabels(client, page.id, read.value.labels);
+					stage = "label conversion (valid tag required, maximum 50 tags)";
+					tags = sourceTagsWithLabels(configuredTags, labels);
+				} catch (error) {
+					// Never publish a PDF without its parent's intended tags.
+					counts.failed++;
+					recordError(target, stage, error);
+					continue;
+				}
+			}
+			try {
+				stage = "read/parse";
+				const chunks = await getPageChunks(page, read.value);
+				if (chunks.length) {
+					await write(page.id, page.title, chunks, tags, target, counts);
+				} else if (previous.has(page.id)) {
+					stage = "previously imported page now empty";
+					malformed("Missing content.");
+				} else counts.empty++;
+			} catch (error) {
+				counts.failed++;
+				recordError(target, stage, error);
+			}
+
+			// A page consisting solely of view-file macros has no text of its own.
+			// Its attachments are independent sources, including when a sibling fails.
+			if (!includePdfs) continue;
+			try {
+				const files = await listPdfs(client, page.id);
+				for (const file of files) {
+					const fileTarget = `${target} PDF ${file.id.slice(0, 64)}`;
+					let fileStage = "download";
+					try {
+						const bytes = await downloadPdf(client, page.id, file);
+						fileStage = "text extraction";
+						const { name, externalIdentifier } = pdfSource(
+							page,
+							file,
+							read.value.url,
+						);
+						const chunks = await pdfChunks(bytes, page, file, read.value.url);
+						await write(
+							externalIdentifier,
+							name,
+							chunks,
+							tags,
+							fileTarget,
+							pdfs,
+						);
+					} catch (error) {
+						pdfs.failed++;
+						recordError(fileTarget, fileStage, error);
+					}
+				}
+			} catch (error) {
+				pdfs.failed++;
+				recordError(target, "attachment list", error);
+			}
+		}
+	}
+	const failed = counts.failed + pdfs.failed;
+	if (failed) {
+		const omitted =
+			failed > errors.length ? ` and ${failed - errors.length} more` : "";
+		const pdfInfo = includePdfs
+			? ` PDFs had ${pdfs.written} written, ${pdfs.unchanged} unchanged, ${pdfs.failed} errors.`
+			: "";
+		throw new Error(
+			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo} Cleanup skipped. ${errors.join(", ")}${omitted}.`,
+		);
+	}
+	if (!updated.size && currentSources.length)
+		malformed(
+			"Empty Confluence import. Check access and source selection. No sources removed.",
+		);
+	let removed = 0;
+	for (const source of currentSources) {
+		if (!source.externalIdentifier || updated.has(source.externalIdentifier))
+			continue;
+		try {
+			await api.deleteKnowledgeSource({
+				knowledgeSourceId: source.knowledgeSourceId,
+			});
+			removed++;
+		} catch {
+			throw new Error(
+				`Source cleanup interrupted after ${removed} confirmed removals. Check the source list before retrying.`,
+			);
+		}
+	}
+}

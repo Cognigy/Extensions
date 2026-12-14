@@ -102,6 +102,11 @@ describe("confluenceConnector", () => {
 		await confluenceConnector.function({
 			api: mockApi as KnowledgeApi,
 			config: {
+				useCloudGateway: false,
+				maxDepth: 5,
+				syncLabels: false,
+				spaceKey: "",
+				includePdfs: false,
 				connection: {
 					email: "foo@example.com",
 					key: "bar",
@@ -210,14 +215,14 @@ describe("confluenceConnector", () => {
 			],
 			_links: {
 				base: "https://example.atlassian.net/wiki",
-				next: "/wiki/api/v2/pages/page-123/descendants",
+				next: "/wiki/api/v2/folders/123/descendants?cursor=child2",
 			},
 		});
 		mockGetPageDescendantsResponse({
 			results: [],
 			_links: {
 				base: "https://example.atlassian.net/wiki",
-				next: "/wiki/api/v2/folder/123/descendants",
+				next: "/wiki/api/v2/folders/123/descendants?cursor=child1",
 			},
 		});
 		mockApi.upsertKnowledgeSource.mock.mockImplementation(() =>
@@ -231,6 +236,11 @@ describe("confluenceConnector", () => {
 		await confluenceConnector.function({
 			api: mockApi as KnowledgeApi,
 			config: {
+				useCloudGateway: false,
+				maxDepth: 5,
+				syncLabels: false,
+				spaceKey: "",
+				includePdfs: false,
 				connection: {
 					email: "foo@example.com",
 					key: "bar",
@@ -319,6 +329,11 @@ describe("confluenceConnector", () => {
 		await confluenceConnector.function({
 			api: mockApi as KnowledgeApi,
 			config: {
+				useCloudGateway: false,
+				maxDepth: 5,
+				syncLabels: false,
+				spaceKey: "",
+				includePdfs: false,
 				connection: {
 					email: "foo@example.com",
 					key: "bar",
@@ -371,6 +386,11 @@ describe("confluenceConnector", () => {
 		await confluenceConnector.function({
 			api: mockApi as KnowledgeApi,
 			config: {
+				useCloudGateway: false,
+				maxDepth: 5,
+				syncLabels: false,
+				spaceKey: "",
+				includePdfs: false,
 				connection: {
 					email: "foo@example.com",
 					key: "bar",
@@ -424,6 +444,11 @@ describe("confluenceConnector", () => {
 		await confluenceConnector.function({
 			api: mockApi as KnowledgeApi,
 			config: {
+				useCloudGateway: false,
+				maxDepth: 5,
+				syncLabels: false,
+				spaceKey: "",
+				includePdfs: false,
 				connection: {
 					email: "foo@example.com",
 					key: "bar",

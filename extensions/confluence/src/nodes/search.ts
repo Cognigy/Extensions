@@ -1,124 +1,139 @@
+import { ConfluenceError, invalid, malformed } from "../client";
+import { type ListResponse, linkNext } from "../pagination";
 import {
-	createNodeDescriptor,
-	type INodeFunctionBaseParams,
-} from "@cognigy/extension-tools";
-import { fetchData } from "../knowledge-connectors/helper/utils";
+	type ContentOptions,
+	contentFields,
+	contentOf,
+	filterFields,
+	fits,
+	flowNode,
+	isSavedListing,
+	limitField,
+	limitOf,
+	pageCql,
+	spaceField,
+	spaceKeys,
+} from "./common";
+import type { Page } from "./getAllPages";
+import { pageContent } from "./pageContent";
 
-export interface ISearchParams extends INodeFunctionBaseParams {
-	config: {
-		connection: {
-			domain: string;
-			email: string;
-			key: string;
-		};
-		query: string;
-		storeLocation: string;
-		contextKey: string;
-		inputKey: string;
+type SearchItem = Page & {
+	body?: { plainText?: { value: string }; markdown?: { value: string } };
+	contentTruncated?: boolean;
+};
+type SearchResponse = ListResponse<SearchItem> & { truncated?: boolean };
+function boundResponse(
+	raw: SearchResponse,
+	limit: number,
+	content: ContentOptions | undefined,
+): SearchResponse {
+	const results = raw.results.slice(0, limit);
+	let truncated = results.length < raw.results.length;
+	for (const page of results) {
+		if (!content) {
+			delete page.body;
+			continue;
+		}
+		const { value, truncated: shortened } = pageContent(page, content);
+		if (content.format === "html") {
+			// Preserve the original storage object and its provider metadata.
+			if (value === undefined) continue;
+			page.body.storage.value = value;
+		} else if (value !== undefined) {
+			page.body = { [content.format]: { value } };
+		} else {
+			delete page.body;
+		}
+		if (shortened) {
+			page.contentTruncated = true;
+			truncated = true;
+		}
+	}
+	const response = {
+		...raw,
+		results,
+		size: results.length,
+		...(truncated ? { truncated: true } : {}),
 	};
+	if (fits(response)) return response;
+	const compact: SearchResponse = { results: [], size: 0, truncated: true };
+	for (const page of results) {
+		const item: SearchItem = {
+			id: page.id,
+			title: page.title,
+			type: page.type,
+			status: page.status,
+			_links: { webui: page._links?.webui },
+			body: page.body,
+			contentTruncated: page.contentTruncated,
+		};
+		compact.results.push(item);
+		compact.size = compact.results.length;
+		if (!fits(compact) && item.body) {
+			delete item.body;
+			item.contentTruncated = true;
+		}
+		if (!fits(compact)) {
+			compact.results.pop();
+			compact.size = compact.results.length;
+			if (!compact.size)
+				throw new ConfluenceError(
+					"size",
+					"Even the first page metadata exceeds the output limit.",
+				);
+			break;
+		}
+	}
+	return compact;
 }
-export const searchtNode = createNodeDescriptor({
+
+export const searchNode = flowNode({
 	type: "search",
-	defaultLabel: "Search",
-	preview: {
-		key: "query",
-		type: "text",
-	},
+	name: "Search",
+	key: "confluence.result",
+	preview: "query",
 	fields: [
-		{
-			key: "connection",
-			label: "Confluence Connection",
-			type: "connection",
-			params: {
-				connectionType: "confluence",
-				required: true,
-			},
-		},
 		{
 			key: "query",
 			label: "Query",
 			type: "cognigyText",
-			params: {
-				required: true,
-			},
+			params: { required: true },
 		},
-		{
-			key: "storeLocation",
-			type: "select",
-			label: "Where to store the result",
-			defaultValue: "input",
-			params: {
-				options: [
-					{
-						label: "Input",
-						value: "input",
-					},
-					{
-						label: "Context",
-						value: "context",
-					},
-				],
-				required: true,
-			},
-		},
-		{
-			key: "inputKey",
-			type: "cognigyText",
-			label: "Input Key to store Result",
-			defaultValue: "confluence.result",
-			condition: {
-				key: "storeLocation",
-				value: "input",
-			},
-		},
-		{
-			key: "contextKey",
-			type: "cognigyText",
-			label: "Context Key to store Result",
-			defaultValue: "confluence.result",
-			condition: {
-				key: "storeLocation",
-				value: "context",
-			},
-		},
+		spaceField(false),
+		...filterFields("id"),
+		limitField(),
+		...contentFields(true),
 	],
-	sections: [
-		{
-			key: "storage",
-			label: "Storage Option",
-			defaultCollapsed: true,
-			fields: ["storeLocation", "inputKey", "contextKey"],
-		},
-	],
-	form: [
-		{ type: "field", key: "connection" },
-		{ type: "field", key: "query" },
-		{ type: "section", key: "storage" },
-	],
-	appearance: {
-		color: "#0052CC",
-	},
-	function: async ({ cognigy, config }: ISearchParams) => {
-		const { api } = cognigy;
-		const { query, connection, storeLocation, contextKey, inputKey } = config;
-		const { domain, email, key } = connection;
-
-		try {
-			const response = await fetchData(
-				`${domain}/wiki/rest/api/content/search?cql=type=page+and+text~"${query}"+order+by+id+asc&expand=body.storage`,
-				{ username: email, password: key },
-			);
-			if (storeLocation === "context") {
-				api.addToContext(contextKey, response, "simple");
-			} else {
-				api.addToInput(inputKey, response);
-			}
-		} catch (error) {
-			if (storeLocation === "context") {
-				api.addToContext(contextKey, error.message, "simple");
-			} else {
-				api.addToInput(inputKey, error.message);
-			}
-		}
+	async run(client, config, report) {
+		const keys = spaceKeys(config.spaceKeys, false);
+		report.spaceKeys = keys;
+		if (typeof config.query !== "string" || !config.query.trim())
+			invalid("Query is required.");
+		const limit = isSavedListing(config) ? undefined : limitOf(config);
+		const content = contentOf(config, true);
+		const cql = pageCql(keys, config, config.query);
+		const params = new URLSearchParams({ cql });
+		if (limit != null) params.set("limit", String(limit));
+		if (content) params.set("expand", "body.storage");
+		const { data, link } = await client.get<SearchResponse>(
+			"/wiki/rest/api/content/search",
+			params,
+		);
+		if (!Array.isArray(data?.results))
+			malformed("Expected a Confluence search results array.");
+		// Preserve the full legacy provider envelope whenever it fits.
+		const result =
+			limit == null && fits(data)
+				? data
+				: boundResponse(data, limit ?? data.results.length, content);
+		report.hasMore =
+			!!linkNext(data, link) ||
+			data.hasMore === true ||
+			data.meta?.hasMore === true ||
+			(data.totalSize ?? data.total ?? 0) > result.results.length ||
+			result.results.length < data.results.length;
+		report.truncated = !!result.truncated;
+		report.resultCount = result.results.length;
+		return result;
 	},
 });

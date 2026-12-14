@@ -4,10 +4,10 @@ const connector = require("../build/module").default.knowledge[0];
 const site = "https://example.atlassian.net";
 const gateway =
 	"https://api.atlassian.com/ex/confluence/11111111-2222-4333-8444-555555555555";
-const page = (id) => ({ id: String(id), title: "Test " + id, type: "page" });
+const page = (id) => ({ id: String(id), title: `Test ${id}`, type: "page" });
 const detail = (
 	id,
-	path = "/spaces/X/pages/" + id,
+	path = `/spaces/X/pages/${id}`,
 	body = "<p>Example</p>",
 ) => ({
 	...page(id),
@@ -15,7 +15,7 @@ const detail = (
 	_links: { webui: path },
 });
 const previous = (id) => ({
-	knowledgeSourceId: "old" + id,
+	knowledgeSourceId: `old${id}`,
 	externalIdentifier: String(id),
 	chunkCount: 1,
 	tags: [],
@@ -32,7 +32,7 @@ function scenario(t, options = {}) {
 			email: "mock@example.test",
 			key: "dummy-secret",
 		},
-		confluenceUrl: site + "/wiki/spaces/X/folder/9",
+		confluenceUrl: `${site}/wiki/spaces/X/folder/9`,
 		descendants: true,
 		sourceTags: ["tag"],
 	};
@@ -54,7 +54,7 @@ function scenario(t, options = {}) {
 			const url = new URL(u);
 			urls.push(url);
 			if (
-				!url.href.startsWith(gateway + "/wiki/") ||
+				!url.href.startsWith(`${gateway}/wiki/`) ||
 				!opts.signal ||
 				opts.redirect !== "error"
 			)
@@ -86,7 +86,7 @@ for (const [name, value] of [
 	["wrong response size", { results: [page(1)], size: 2 }],
 	["only non-page items", { results: [{ type: "folder", id: "42" }] }],
 ]) {
-	test("no cleanup on " + name, async (t) => {
+	test(`no cleanup on ${name}`, async (t) => {
 		const { run, deleted, sources } = scenario(t);
 		await assert.rejects(
 			run(() => value),
@@ -191,7 +191,7 @@ test("source URL or tags change content hash while tag order does not", async (t
 			(_, n) =>
 				n % 2 === 1
 					? { results: [page(1)] }
-					: detail(1, "/wiki/spaces/X/pages/1/" + path),
+					: detail(1, `/wiki/spaces/X/pages/1/${path}`),
 			[],
 			{ sourceTags: tags },
 		);
@@ -200,7 +200,7 @@ test("source URL or tags change content hash while tag order does not", async (t
 	assert.equal(hashes[0], hashes[1]);
 	assert.notEqual(hashes[1], hashes[2]);
 	assert.notEqual(hashes[2], hashes[3]);
-	assert.equal(chunks[0].data.url, site + "/wiki/spaces/X/pages/1/a");
+	assert.equal(chunks[0].data.url, `${site}/wiki/spaces/X/pages/1/a`);
 });
 test("parent included in listing is processed only once", async (t) => {
 	const { run, sources, deleted } = scenario(t);
@@ -208,7 +208,7 @@ test("parent included in listing is processed only once", async (t) => {
 		(_, n) =>
 			n === 1 ? page(1) : n === 2 ? { results: [page(1)] } : detail(1),
 		[previous(1)],
-		{ confluenceUrl: site + "/wiki/spaces/X/pages/1" },
+		{ confluenceUrl: `${site}/wiki/spaces/X/pages/1` },
 	);
 	assert.equal(sources.length, 1);
 	assert.deepEqual(deleted, []);
@@ -237,56 +237,53 @@ test("an HTTP partial response cannot trigger reconciliation", async (t) => {
 });
 
 for (const root of ["folder", "pages"]) {
-	test(
-		root + " continues with page 3 after a rejected chunk on page 2",
-		async (t) => {
-			const writes = [];
-			const { run, deleted, sources } = scenario(t, {
-				api: {
-					async createKnowledgeChunk({ knowledgeSourceId }) {
-						writes.push(knowledgeSourceId);
-						if (knowledgeSourceId === "2") throw new Error("dummy-secret");
-					},
+	test(`${root} continues with page 3 after a rejected chunk on page 2`, async (t) => {
+		const writes = [];
+		const { run, deleted, sources } = scenario(t, {
+			api: {
+				async createKnowledgeChunk({ knowledgeSourceId }) {
+					writes.push(knowledgeSourceId);
+					if (knowledgeSourceId === "2") throw new Error("dummy-secret");
 				},
+			},
+		});
+		const isPage = root === "pages";
+		const response = (url) => {
+			if (url.pathname.endsWith("/descendants"))
+				return { results: [page(1), page(2), page(3)] };
+			const id = url.pathname.split("/").pop();
+			if (!url.searchParams.has("body-format")) return page(id);
+			return id === "2"
+				? detail(2, "/spaces/X/pages/2", "<p>A</p><h2>B</h2><p>C</p>")
+				: detail(id);
+		};
+		let failure;
+		try {
+			await run(response, [previous(88)], {
+				confluenceUrl: `${site}/wiki/spaces/X/${root}/1`,
+				descendants: isPage,
 			});
-			const isPage = root === "pages";
-			const response = (url) => {
-				if (url.pathname.endsWith("/descendants"))
-					return { results: [page(1), page(2), page(3)] };
-				const id = url.pathname.split("/").pop();
-				if (!url.searchParams.has("body-format")) return page(id);
-				return id === "2"
-					? detail(2, "/spaces/X/pages/2", "<p>A</p><h2>B</h2><p>C</p>")
-					: detail(id);
-			};
-			let failure;
-			try {
-				await run(response, [previous(88)], {
-					confluenceUrl: site + "/wiki/spaces/X/" + root + "/1",
-					descendants: isPage,
-				});
-			} catch (error) {
-				failure = error;
-			}
-			assert.deepEqual(writes, ["1", "2", "3"]);
-			assert.deepEqual(
-				sources.map((s) => s.externalIdentifier),
-				["1", "2", "2", "3"],
-			);
-			assert.match(sources[2].description, /Incomplete chunk write/);
-			assert.equal(
-				sources[1].contentHashOrTimestamp,
-				sources[2].contentHashOrTimestamp,
-			);
-			assert.deepEqual(deleted, []);
-			assert.match(
-				failure.message,
-				/3 pages, 2 written, 0 unchanged, 0 empty, 1 failed/,
-			);
-			assert.match(failure.message, /Cleanup skipped.*page 2 chunk 1\/2/);
-			assert.doesNotMatch(failure.message, /dummy-secret/);
-		},
-	);
+		} catch (error) {
+			failure = error;
+		}
+		assert.deepEqual(writes, ["1", "2", "3"]);
+		assert.deepEqual(
+			sources.map((s) => s.externalIdentifier),
+			["1", "2", "2", "3"],
+		);
+		assert.match(sources[2].description, /Incomplete chunk write/);
+		assert.equal(
+			sources[1].contentHashOrTimestamp,
+			sources[2].contentHashOrTimestamp,
+		);
+		assert.deepEqual(deleted, []);
+		assert.match(
+			failure.message,
+			/3 pages, 2 written, 0 unchanged, 0 empty, 1 failed/,
+		);
+		assert.match(failure.message, /Cleanup skipped.*page 2 chunk 1\/2/);
+		assert.doesNotMatch(failure.message, /dummy-secret/);
+	});
 }
 test("multiple independent failures, unchanged and empty pages keep the last valid source", async (t) => {
 	const { run, deleted, chunks } = scenario(t, {
@@ -304,7 +301,7 @@ test("multiple independent failures, unchanged and empty pages keep the last val
 				const id = url.pathname.split("/").pop();
 				if (id === "1") return new Response(null, { status: 404 });
 				if (id === "2" || id === "5")
-					return detail(id, "/spaces/X/pages/" + id, "");
+					return detail(id, `/spaces/X/pages/${id}`, "");
 				if (id === "6") return { id };
 				return detail(id);
 			},
@@ -427,7 +424,7 @@ test("label paging uses the gateway and deduplicates results", async (t) => {
 	assert.equal(urls.length, 4);
 	assert.equal(
 		urls[2].href,
-		gateway + "/wiki/api/v2/pages/1/labels?prefix=global&limit=250",
+		`${gateway}/wiki/api/v2/pages/1/labels?prefix=global&limit=250`,
 	);
 	assert.equal(urls[3].searchParams.get("cursor"), "next");
 	assert.deepEqual(sources[0].tags, ["tag", "a", "b"]);
@@ -449,7 +446,7 @@ test("failed, incomplete, unusable or excessive labels block only that source an
 				return labelled(
 					id,
 					Array.from({ length: id === "4" ? 50 : 49 }, (_, i) =>
-						label(i, "hr-" + i),
+						label(i, `hr-${i}`),
 					),
 				);
 			},

@@ -25,7 +25,7 @@ test("Keep complete paragraphs, lines and words together when they fit", () => {
 });
 
 test("Hard wraps leave surrogate pairs intact and preserve every non-space character", () => {
-	const input = "a".repeat(1999) + "📄" + "b".repeat(2001);
+	const input = `${"a".repeat(1999)}📄${"b".repeat(2001)}`;
 	const chunks = splitSection(input, 2000, 3);
 	assert.deepEqual(
 		chunks.map((s) => s.length),

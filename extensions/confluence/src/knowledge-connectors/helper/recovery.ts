@@ -21,7 +21,7 @@ export function planSource(
 	// on subsequent successful syncs, including label-only changes.
 	const normal = source.contentHashOrTimestamp;
 	const alternate = createHash("sha256")
-		.update("rebuild:" + normal)
+		.update(`rebuild:${normal}`)
 		.digest("hex");
 	const last = previous.contentHashOrTimestamp;
 	const useAlternate = rebuild ? last === normal : last === alternate;

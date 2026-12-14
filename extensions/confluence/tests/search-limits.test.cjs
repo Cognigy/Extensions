@@ -35,7 +35,7 @@ async function run(options, results) {
 	assert.ok(Buffer.byteLength(JSON.stringify(output)) <= 450000);
 	assert.equal(
 		url.origin + url.pathname,
-		domain + "/wiki/rest/api/content/search",
+		`${domain}/wiki/rest/api/content/search`,
 	);
 	assert.equal(
 		url.searchParams.get("cql"),

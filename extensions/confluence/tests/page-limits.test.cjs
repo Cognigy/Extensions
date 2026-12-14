@@ -37,11 +37,11 @@ async function run(options) {
 		const start = Number(p.get("cursor")),
 			limit = Number(p.get("limit"));
 		return Response.json({
-			_links: { base: site + "/wiki", next: "?cursor=" + (start + 10) },
+			_links: { base: `${site}/wiki`, next: `?cursor=${start + 10}` },
 			results: Array.from({ length: Math.min(limit, 10) }, (_, i) => ({
 				id: String(start + i),
 				title: "Test",
-				_links: { webui: "/spaces/DOC/pages/" + (start + i) },
+				_links: { webui: `/spaces/DOC/pages/${start + i}` },
 				body: { storage: { value: "🌷".repeat(6000) } },
 			})),
 		});
@@ -52,7 +52,7 @@ async function run(options) {
 	assert.equal(calls[0].get("limit"), "5");
 	assert.equal(calls[0].get("expand"), null);
 	assert.match(calls[0].get("cql"), /space="DOC"/);
-	assert.equal(a[0].webLink, site + "/wiki/spaces/DOC/pages/0");
+	assert.equal(a[0].webLink, `${site}/wiki/spaces/DOC/pages/0`);
 	const b = await run({
 		storeLocation: "context",
 		includeContent: true,
@@ -87,20 +87,20 @@ async function run(options) {
 	};
 	const config = {
 		connection,
-		confluenceUrl: site + "/wiki/spaces/DOC/pages/123",
+		confluenceUrl: `${site}/wiki/spaces/DOC/pages/123`,
 		useCloudGateway: true,
 	};
 	await assert.rejects(
 		connector.function({ config, sources: [], api: {} }),
 		(e) => {
 			assert.match(e.message, /404 GET/);
-			assert(e.message.includes(gateway + "/wiki/api/v2/pages/123"));
+			assert(e.message.includes(`${gateway}/wiki/api/v2/pages/123`));
 			assert.match(e.message, /Page unavailable/);
 			assert.doesNotMatch(e.message, /user@|test-secret|hidden/);
 			return true;
 		},
 	);
-	assert.deepEqual(urls, [gateway + "/wiki/api/v2/pages/123"]);
+	assert.deepEqual(urls, [`${gateway}/wiki/api/v2/pages/123`]);
 	console.log("Get All Pages and gateway checks passed");
 })().catch((e) => {
 	console.error(e);

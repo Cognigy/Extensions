@@ -124,7 +124,7 @@ export const getAllPagesNode = flowNode({
 			);
 			if (saved && !client.gateway)
 				page.webLink = new URL(
-					"/wiki/spaces/" + encodeURIComponent(keys[0]) + "/pages/" + page.id,
+					`/wiki/spaces/${encodeURIComponent(keys[0])}/pages/${page.id}`,
 					client.base,
 				).href;
 			result.push(page);

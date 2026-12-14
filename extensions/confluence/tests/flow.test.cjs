@@ -16,10 +16,10 @@ const mockResponse = (status, delay = "0") =>
 	);
 const page = (id) => ({
 	id: String(id),
-	title: "Title " + id,
-	_links: { webui: "/spaces/A/pages/" + id },
+	title: `Title ${id}`,
+	_links: { webui: `/spaces/A/pages/${id}` },
 });
-const space = (id) => ({ id: String(id), key: "S" + id, name: "Space " + id });
+const space = (id) => ({ id: String(id), key: `S${id}`, name: `Space ${id}` });
 async function execute(t, type, config, handler) {
 	const writes = [];
 	const urls = [];
@@ -78,7 +78,7 @@ test("Get Page can include shared labels without retrieving the page body", asyn
 	assert.deepEqual(result.labels, ["hr"]);
 	assert.equal(
 		urls[0].href,
-		gateway + "/wiki/api/v2/pages/42?include-labels=true",
+		`${gateway}/wiki/api/v2/pages/42?include-labels=true`,
 	);
 });
 test("eight nodes have unique types, valid forms, unchanged default storage and opt-in debug", () => {
@@ -128,7 +128,7 @@ test("Inspect Tree finds parent folders in a space without reading page bodies",
 	);
 	assert.equal(
 		urls[0].href,
-		gateway + "/wiki/api/v2/spaces/123/pages?limit=100",
+		`${gateway}/wiki/api/v2/spaces/123/pages?limit=100`,
 	);
 	assert.equal(writes[0].key, "confluence.tree");
 	assert.equal(result.results[0].parentType, "folder");
@@ -181,7 +181,7 @@ test("multi-space pages keep CQL, follow cursor, ignore remote authority, dedupl
 			return Response.json({
 				results,
 				_links: {
-					base: site + "/wiki",
+					base: `${site}/wiki`,
 					next:
 						n === 1
 							? "https://other.invalid/rest/search?cursor=a%2Bb&cql=bad"
@@ -198,7 +198,7 @@ test("multi-space pages keep CQL, follow cursor, ignore remote authority, dedupl
 		result.map((p) => p.id),
 		["1", "2", "3", "4"],
 	);
-	assert.equal(result[1].webLink, site + "/wiki/spaces/A/pages/2");
+	assert.equal(result[1].webLink, `${site}/wiki/spaces/A/pages/2`);
 	assert.deepEqual(
 		urls.map((u) => u.searchParams.get("cursor")),
 		[null, "a+b", "more"],
@@ -206,7 +206,7 @@ test("multi-space pages keep CQL, follow cursor, ignore remote authority, dedupl
 	for (const url of urls) {
 		assert.equal(
 			url.origin + url.pathname,
-			gateway + "/wiki/rest/api/content/search",
+			`${gateway}/wiki/rest/api/content/search`,
 		);
 		assert.equal(
 			url.searchParams.get("cql"),
@@ -225,7 +225,7 @@ test("single space works on direct domain with empty result and HTTP 200", async
 		{
 			space: "DOC",
 			includeContent: false,
-			connection: { ...connection, domain: site + "/" },
+			connection: { ...connection, domain: `${site}/` },
 		},
 		() => Response.json({ results: [] }),
 	);
@@ -241,18 +241,15 @@ test("single space works on direct domain with empty result and HTTP 200", async
 	assert.equal(debug.resultCount, 0);
 });
 for (const spaceKey of ["", ", ,", "  "])
-	test(
-		"Get All Pages rejects blank keys " + JSON.stringify(spaceKey),
-		async (t) => {
-			const { urls, debug, result } = await execute(t, "GetAllPages", {
-				space: spaceKey,
-			});
-			assert.equal(urls.length, 0);
-			assert.equal(debug.errorCategory, "configuration");
-			assert.equal(debug.httpStatus, null);
-			assert.match(result, /Space Keys/);
-		},
-	);
+	test(`Get All Pages rejects blank keys ${JSON.stringify(spaceKey)}`, async (t) => {
+		const { urls, debug, result } = await execute(t, "GetAllPages", {
+			space: spaceKey,
+		});
+		assert.equal(urls.length, 0);
+		assert.equal(debug.errorCategory, "configuration");
+		assert.equal(debug.httpStatus, null);
+		assert.match(result, /Space Keys/);
+	});
 test("repeated page listing cursor raises a diagnostic error", async (t) => {
 	const { debug, urls } = await execute(t, "GetAllPages", { space: "A" }, () =>
 		Response.json({ results: [page(1)], _links: { next: "?cursor=a" } }),
@@ -329,10 +326,10 @@ test("Get Spaces follows Link, honors configured limit and exposes nextCursor", 
 		{ maxResults: 2, cursor: "startHere" },
 		(_, n) =>
 			Response.json(
-				{ results: [space(n)], _links: { base: site + "/wiki" } },
+				{ results: [space(n)], _links: { base: `${site}/wiki` } },
 				{
 					headers: {
-						link: "</wiki/api/v2/spaces?cursor=c" + n + '>; rel="next"',
+						link: `</wiki/api/v2/spaces?cursor=c${n}>; rel="next"`,
 					},
 				},
 			),
@@ -352,7 +349,7 @@ test("Get Spaces follows Link, honors configured limit and exposes nextCursor", 
 		id: "1",
 		key: "S1",
 		name: "Space 1",
-		webLink: site + "/wiki/spaces/S1/overview",
+		webLink: `${site}/wiki/spaces/S1/overview`,
 	});
 });
 test("default 25 spaces, disabled diagnostics and custom input destination", async (t) => {
@@ -376,7 +373,7 @@ test("Get Page via long URL, safe Unicode truncation and Context storage", async
 		t,
 		"GetPage",
 		{
-			page: site + "/wiki/spaces/A/pages/123/Hello?unknown=1",
+			page: `${site}/wiki/spaces/A/pages/123/Hello?unknown=1`,
 			includeContent: true,
 			storeLocation: "context",
 			contextKey: "selected",
@@ -390,23 +387,23 @@ test("Get Page via long URL, safe Unicode truncation and Context storage", async
 	);
 	assert.equal(
 		urls[0].href,
-		gateway + "/wiki/api/v2/pages/123?body-format=storage",
+		`${gateway}/wiki/api/v2/pages/123?body-format=storage`,
 	);
-	assert.equal(result.webLink, site + "/wiki/spaces/A/pages/123");
+	assert.equal(result.webLink, `${site}/wiki/spaces/A/pages/123`);
 	assert.equal(result.spaceId, "77");
 	assert.equal(result.htmlBody, "🌷".repeat(5000));
 	assert(debug.truncated);
 	assert.equal(writes[0].key, "selected");
 });
-for (const input of ["123", site + "/wiki/pages/viewpage.action?pageId=123"])
-	test("Get Page omits content by default " + input, async (t) => {
+for (const input of ["123", `${site}/wiki/pages/viewpage.action?pageId=123`])
+	test(`Get Page omits content by default ${input}`, async (t) => {
 		const { result, urls } = await execute(t, "GetPage", { page: input }, () =>
 			Response.json({
 				...page(123),
 				body: { storage: { value: "bodyContent" } },
 			}),
 		);
-		assert.equal(urls[0].href, gateway + "/wiki/api/v2/pages/123");
+		assert.equal(urls[0].href, `${gateway}/wiki/api/v2/pages/123`);
 		assert.equal(result.htmlBody, undefined);
 	});
 test("Very large single page stays below cap", async (t) => {
@@ -432,7 +429,7 @@ for (const [status, category] of [
 	[503, "upstream"],
 	[504, "upstream"],
 ]) {
-	test("HTTP " + status + " diagnostic and retry policy", async (t) => {
+	test(`HTTP ${status} diagnostic and retry policy`, async (t) => {
 		const { result, debug, urls } = await execute(
 			t,
 			"GetPage",
@@ -443,7 +440,7 @@ for (const [status, category] of [
 		assert.equal(debug.retryCount, urls.length - 1);
 		assert.equal(debug.errorCategory, category);
 		assert.equal(debug.httpStatus, status);
-		assert.match(result, new RegExp("HTTP " + status));
+		assert.match(result, new RegExp(`HTTP ${status}`));
 		assert.doesNotMatch(result, /dummy-secret/);
 	});
 }

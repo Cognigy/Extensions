@@ -12,17 +12,17 @@ const connection = {
 	email: "user@example.test",
 	key: "mock-token",
 };
-const link = site + "/wiki/spaces/DOC/pages/1";
+const link = `${site}/wiki/spaces/DOC/pages/1`;
 const media =
 	"https://api.media.atlassian.com/file/42/binary?token=private-signature";
 const ref = (id) => ({
 	id: String(id),
-	title: "Test " + id,
+	title: `Test ${id}`,
 	spaceId: "19",
 	status: "current",
 });
 const file = (id, title = "Policy.pdf") => ({
-	id: "att" + id,
+	id: `att${id}`,
 	title,
 	version: { number: 3 },
 	mediaType: "application/pdf",
@@ -31,7 +31,7 @@ const html =
 	'<p><ac:structured-macro ac:name="view-file"><ac:parameter ac:name="name"><ri:attachment ri:filename="Policy.pdf" /></ac:parameter></ac:structured-macro></p>';
 const page = (id, value = html) => ({
 	...ref(id),
-	_links: { webui: "/spaces/DOC/pages/" + id },
+	_links: { webui: `/spaces/DOC/pages/${id}` },
 	body: { storage: { value } },
 	labels: {
 		results: [
@@ -61,7 +61,7 @@ function harness(t, handler, settings = {}) {
 		);
 		if (value instanceof Response) return value;
 		if (value instanceof Uint8Array) return new Response(value);
-		if (value == null) throw new Error("Missing stub " + url.pathname);
+		if (value == null) throw new Error(`Missing stub ${url.pathname}`);
 		return Response.json(value);
 	});
 	const api = {
@@ -103,7 +103,7 @@ function inventory(path, ids = [1]) {
 	if (path === "/wiki/api/v2/spaces")
 		return {
 			results: [{ id: "19", key: "DOC" }],
-			_links: { base: site + "/wiki" },
+			_links: { base: `${site}/wiki` },
 		};
 	if (path === "/wiki/api/v2/spaces/19/pages") return { results: ids.map(ref) };
 }
@@ -140,7 +140,7 @@ test("a space-key-only import indexes PDF-only pages, inherited tags, page numbe
 		calls.every((c) =>
 			c.url.href === media
 				? !c.auth
-				: c.url.href.startsWith(base + "/wiki/") &&
+				: c.url.href.startsWith(`${base}/wiki/`) &&
 					c.auth?.startsWith("Basic "),
 		),
 	);
@@ -187,7 +187,7 @@ test("106 current pages from different branches, one cursor, no fixed IDs or des
 			return page(path.split("/").pop(), "<p>Example</p>");
 		return inventory(path);
 	});
-	await run({ includePdfs: false, confluenceUrl: site + "/wiki" });
+	await run({ includePdfs: false, confluenceUrl: `${site}/wiki` });
 	assert.equal(sources.length, 106);
 	assert.equal(chunks.length, 106);
 	assert.equal(calls.length, 109);
@@ -222,7 +222,7 @@ test("an ambiguous or empty scope cannot silently broaden an import or delete so
 		/Space Key/,
 	);
 	await assert.rejects(
-		run({ confluenceUrl: site + "/wiki/spaces/DOC/folder/7" }, [old]),
+		run({ confluenceUrl: `${site}/wiki/spaces/DOC/folder/7` }, [old]),
 		/site URL only/,
 	);
 	await assert.rejects(
@@ -296,7 +296,7 @@ test("failed PDF chunk writes prevent cleanup and do not stop the next file", as
 test("large text PDFs split into nonempty chunks under the text and metadata limits", async () => {
 	const text = Array.from(
 		{ length: 48 },
-		(_, i) => "Number " + i + " " + "abc def ghi ".repeat(5),
+		(_, i) => `Number ${i} ${"abc def ghi ".repeat(5)}`,
 	).join("\n");
 	const chunks = await pdfChunks(
 		makePdf(text, "", "Page three"),
@@ -466,7 +466,7 @@ test("page and folder imports also discover PDF-only pages", async (t) => {
 		if (path.endsWith("/attachments")) return { results: [file(12)] };
 		if (path.endsWith("/download")) return makePdf("PDF on a page");
 	});
-	for (const confluenceUrl of [link, site + "/wiki/spaces/DOC/folder/22"])
+	for (const confluenceUrl of [link, `${site}/wiki/spaces/DOC/folder/22`])
 		await run({ spaceKey: "", confluenceUrl });
 	assert.deepEqual(
 		sources.map((s) => s.externalIdentifier),

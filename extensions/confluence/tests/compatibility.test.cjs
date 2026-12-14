@@ -5,15 +5,15 @@ const site = "https://example.atlassian.net";
 const connection = { domain: site, email: "reader@example.test", key: "dummy" };
 const find = (type) => extension.nodes.find((node) => node.type === type);
 const field = (item, key) => item.fields.find((field) => field.key === key);
-const body = "<p>" + "Sample".repeat(1000) + "</p>";
+const body = `<p>${"Sample".repeat(1000)}</p>`;
 function page(id) {
 	return {
 		id: String(id),
-		title: "Page " + id,
+		title: `Page ${id}`,
 		status: "current",
 		type: "page",
 		body: { storage: { value: body, representation: "storage" } },
-		_links: { webui: "/spaces/DOC/pages/" + id + "/Title" },
+		_links: { webui: `/spaces/DOC/pages/${id}/Title` },
 	};
 }
 
@@ -111,24 +111,24 @@ test("saved Get All Pages keeps HTML and Context output across same-site paginat
 		["0", "2"],
 	);
 	for (const url of requests) {
-		assert.equal(url.origin + url.pathname, site + "/wiki/rest/api/content");
+		assert.equal(url.origin + url.pathname, `${site}/wiki/rest/api/content`);
 		assert.equal(url.searchParams.get("type"), "page");
 		assert.equal(url.searchParams.get("spacekey"), "DOC");
 		assert.equal(url.searchParams.get("expand"), "body.storage");
 	}
 	const expected = Array.from({ length: 6 }, (_, index) => ({
 		id: String(index + 1),
-		title: "Page " + (index + 1),
+		title: `Page ${index + 1}`,
 		status: "current",
 		type: "page",
-		webLink: site + "/wiki/spaces/DOC/pages/" + (index + 1),
+		webLink: `${site}/wiki/spaces/DOC/pages/${index + 1}`,
 		htmlBody: body,
 	}));
 	assert.deepEqual(writes, [["saved.pages", expected, "simple"]]);
 });
 
 for (const type of ["search", "getAllPages"]) {
-	test("saved " + type + " respects the UTF-8 output limit", async (t) => {
+	test(`saved ${type} respects the UTF-8 output limit`, async (t) => {
 		const item = page(1);
 		item.body.storage.value = "🌷".repeat(120000);
 		t.mock.method(globalThis, "fetch", async () =>
@@ -163,7 +163,7 @@ test("an existing connector needs no Domain, discovery or migration of page IDs"
 	await extension.knowledge[0].function({
 		config: {
 			connection: { email: connection.email, key: connection.key },
-			confluenceUrl: site + "/wiki/spaces/DOC/pages/17",
+			confluenceUrl: `${site}/wiki/spaces/DOC/pages/17`,
 			descendants: false,
 			sourceTags: ["original"],
 		},
@@ -179,8 +179,8 @@ test("an existing connector needs no Domain, discovery or migration of page IDs"
 		},
 	});
 	assert.deepEqual(requests, [
-		site + "/wiki/api/v2/pages/17",
-		site + "/wiki/api/v2/pages/17?body-format=storage",
+		`${site}/wiki/api/v2/pages/17`,
+		`${site}/wiki/api/v2/pages/17?body-format=storage`,
 	]);
 	assert.equal(upserts.length, 1);
 	assert.equal(upserts[0].externalIdentifier, "17");

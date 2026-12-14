@@ -35,7 +35,7 @@ function store(options = {}) {
 			return {
 				data: {
 					id,
-					_links: { webui: "/pages/" + id },
+					_links: { webui: `/pages/${id}` },
 					labels: {
 						results: [{ name: label, prefix: "global", id: "5" }],
 						meta: { hasMore: false },
@@ -109,39 +109,36 @@ function store(options = {}) {
 }
 
 for (const id of ["1", "pdf:1:9"]) {
-	test(
-		"rebuild only the interrupted source, then skip unchanged chunks for " + id,
-		async () => {
-			const opts = { fail: id, pdf: id !== "1" };
-			const { run, sources, chunks, writes, deleted, setLabel } = store(opts);
-			sources.set("old", {
-				knowledgeSourceId: "old",
-				externalIdentifier: "old",
-			});
-			await assert.rejects(run(), /chunk 2\/2.*write failed/);
-			assert.deepEqual(deleted, []);
-			assert.equal(chunks.get(id).length, 1);
-			assert.equal(sources.get(id).chunkCount, 2);
-			assert.match(sources.get(id).description, /Incomplete chunk write/);
-			const firstHash = sources.get(id).contentHashOrTimestamp;
-			assert.equal(chunks.get("2").length, 1);
-			writes.length = 0;
-			opts.fail = undefined;
-			await run();
-			assert.deepEqual(writes, [id, id]);
-			assert.deepEqual(deleted, ["old"]);
-			assert.equal(new Set(chunks.get(id)).size, 2);
-			assert.equal(chunks.get(id).length, 2);
-			assert.doesNotMatch(sources.get(id).description, /Incomplete/);
-			const repaired = sources.get(id).contentHashOrTimestamp;
-			assert.notEqual(repaired, firstHash);
-			setLabel("updated");
-			await run();
-			assert.equal(sources.get(id).contentHashOrTimestamp, repaired);
-			assert.deepEqual(sources.get(id).tags, ["docs", "updated"]);
-			assert.deepEqual(writes, [id, id]);
-		},
-	);
+	test(`rebuild only the interrupted source, then skip unchanged chunks for ${id}`, async () => {
+		const opts = { fail: id, pdf: id !== "1" };
+		const { run, sources, chunks, writes, deleted, setLabel } = store(opts);
+		sources.set("old", {
+			knowledgeSourceId: "old",
+			externalIdentifier: "old",
+		});
+		await assert.rejects(run(), /chunk 2\/2.*write failed/);
+		assert.deepEqual(deleted, []);
+		assert.equal(chunks.get(id).length, 1);
+		assert.equal(sources.get(id).chunkCount, 2);
+		assert.match(sources.get(id).description, /Incomplete chunk write/);
+		const firstHash = sources.get(id).contentHashOrTimestamp;
+		assert.equal(chunks.get("2").length, 1);
+		writes.length = 0;
+		opts.fail = undefined;
+		await run();
+		assert.deepEqual(writes, [id, id]);
+		assert.deepEqual(deleted, ["old"]);
+		assert.equal(new Set(chunks.get(id)).size, 2);
+		assert.equal(chunks.get(id).length, 2);
+		assert.doesNotMatch(sources.get(id).description, /Incomplete/);
+		const repaired = sources.get(id).contentHashOrTimestamp;
+		assert.notEqual(repaired, firstHash);
+		setLabel("updated");
+		await run();
+		assert.equal(sources.get(id).contentHashOrTimestamp, repaired);
+		assert.deepEqual(sources.get(id).tags, ["docs", "updated"]);
+		assert.deepEqual(writes, [id, id]);
+	});
 }
 
 test("repeated rejected writes, including a lost acknowledgement, never append duplicate chunks", async () => {

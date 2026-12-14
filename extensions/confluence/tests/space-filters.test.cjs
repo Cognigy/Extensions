@@ -48,10 +48,7 @@ assert(
 			assert.equal(cql, undefined);
 			assert.match(result, /Space Keys/);
 		} else {
-			assert.equal(
-				cql,
-				"type=page and " + filter + 'text~"A&B" order by id asc',
-			);
+			assert.equal(cql, `type=page and ${filter}text~"A&B" order by id asc`);
 			assert.deepEqual(result.results, []);
 		}
 	}

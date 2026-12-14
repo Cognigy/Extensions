@@ -8,6 +8,7 @@ import {
 	SourceChunkLimitError,
 } from "./helper/chunkLimits";
 import { pdfChunks, pdfSource } from "./helper/pdf";
+import { markIncomplete, planSource } from "./helper/recovery";
 import {
 	type ChunkContent,
 	calculateContentHash,
@@ -38,7 +39,10 @@ export async function syncPages({
 	currentSources,
 }: SyncOptions) {
 	const updated = new Set<string>();
-	const previous = new Set(currentSources.map((s) => s.externalIdentifier));
+	const previous = new Map(
+		currentSources.map((s) => [s.externalIdentifier, s]),
+	);
+	let unmarked = 0;
 	const counts = { written: 0, unchanged: 0, empty: 0, failed: 0 };
 	const pdfs = { written: 0, unchanged: 0, failed: 0 };
 	const errors: string[] = [];
@@ -72,28 +76,40 @@ export async function syncPages({
 		stats: typeof pdfs,
 	) {
 		let stage = "source write";
-		let writingChunks = false;
+		let writingChunks: IKnowledge.UpsertKnowledgeSourceParams | undefined;
 		try {
 			if (chunks.length > MAX_SOURCE_CHUNKS) throw new SourceChunkLimitError();
 			report.prepared += chunks.length;
-			const result = await api.upsertKnowledgeSource({
-				name,
-				description: `Data from ${name}`,
-				tags,
-				chunkCount: chunks.length,
-				externalIdentifier: id,
-				// Synced labels are sent with every upsert, independently of page content.
-				contentHashOrTimestamp: calculateContentHash(
-					chunks,
+			const { source, rebuild } = planSource(
+				{
 					name,
-					configuredTags,
-				),
-			});
+					description: `Data from ${name}`,
+					tags,
+					chunkCount: chunks.length,
+					externalIdentifier: id,
+					// Synced labels are sent with every upsert, independently of page content.
+					contentHashOrTimestamp: calculateContentHash(
+						chunks,
+						name,
+						configuredTags,
+					),
+				},
+				previous.get(id),
+			);
+			if (rebuild) stage = "incomplete source rebuild";
+			const result = await api.upsertKnowledgeSource(source);
 			if (result === null) {
+				if (rebuild) {
+					// Never certify a known incomplete source as unchanged.
+					if (!(await markIncomplete(api, source))) unmarked++;
+					malformed("Cognigy declined a required source rebuild.");
+				}
 				stats.unchanged++;
 				report.unchanged += chunks.length;
 			} else {
-				writingChunks = true;
+				if (!result?.knowledgeSourceId)
+					malformed("Missing Knowledge Source ID.");
+				writingChunks = source;
 				for (const [index, chunk] of chunks.entries()) {
 					stage = `chunk ${index + 1}/${chunks.length} (${chunk.text.length} chars) write`;
 					await api.createKnowledgeChunk({
@@ -107,7 +123,9 @@ export async function syncPages({
 			updated.add(id);
 		} catch (error) {
 			stats.failed++;
-			report.writeFailed(error, writingChunks);
+			report.writeFailed(error, !!writingChunks);
+			if (writingChunks && !(await markIncomplete(api, writingChunks)))
+				unmarked++;
 			recordError(target, stage, error);
 		}
 	}
@@ -207,13 +225,16 @@ export async function syncPages({
 	}
 	const failed = counts.failed + pdfs.failed;
 	if (failed) {
+		const recovery = unmarked
+			? ` Recovery marker could not be saved for ${unmarked} source(s). Verify partial sources manually.`
+			: "";
 		const omitted =
 			failed > errors.length ? ` and ${failed - errors.length} more` : "";
 		const pdfInfo = includePdfs
 			? ` PDFs had ${pdfs.written} written, ${pdfs.unchanged} unchanged, ${pdfs.failed} errors.`
 			: "";
 		throw new Error(
-			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo}${report.summary()} Cleanup skipped. ${errors.join(", ")}${omitted}.${warning ? ` ${warning}` : ""}`,
+			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo}${report.summary()}${recovery} Cleanup skipped. ${errors.join(", ")}${omitted}.${warning ? ` ${warning}` : ""}`,
 		);
 	}
 	if (!updated.size && textless.size) return;

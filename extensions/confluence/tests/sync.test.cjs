@@ -269,7 +269,15 @@ for (const root of ["folder", "pages"]) {
 				failure = error;
 			}
 			assert.deepEqual(writes, ["1", "2", "3"]);
-			assert.equal(sources.length, 3);
+			assert.deepEqual(
+				sources.map((s) => s.externalIdentifier),
+				["1", "2", "2", "3"],
+			);
+			assert.match(sources[2].description, /Incomplete chunk write/);
+			assert.equal(
+				sources[1].contentHashOrTimestamp,
+				sources[2].contentHashOrTimestamp,
+			);
 			assert.deepEqual(deleted, []);
 			assert.match(
 				failure.message,

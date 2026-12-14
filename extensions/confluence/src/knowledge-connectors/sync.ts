@@ -37,6 +37,7 @@ export async function syncPages({
 	const counts = { written: 0, unchanged: 0, empty: 0, failed: 0 };
 	const pdfs = { written: 0, unchanged: 0, failed: 0 };
 	const errors: string[] = [];
+	const textless = new Set<string>();
 
 	function recordError(target: string, stage: string, error: unknown) {
 		if (errors.length >= 8) return;
@@ -145,15 +146,15 @@ export async function syncPages({
 				const files = await listPdfs(client, page.id);
 				for (const file of files) {
 					const fileTarget = `${target} PDF ${file.id.slice(0, 64)}`;
+					const { name, externalIdentifier } = pdfSource(
+						page,
+						file,
+						read.value.url,
+					);
 					let fileStage = "download";
 					try {
 						const bytes = await downloadPdf(client, page.id, file);
 						fileStage = "text extraction";
-						const { name, externalIdentifier } = pdfSource(
-							page,
-							file,
-							read.value.url,
-						);
 						const chunks = await pdfChunks(bytes, page, file, read.value.url);
 						await write(
 							externalIdentifier,
@@ -164,6 +165,11 @@ export async function syncPages({
 							pdfs,
 						);
 					} catch (error) {
+						if (asError(error).category === "pdf_no_text") {
+							// The file is still in scope. Retain any last readable version.
+							textless.add(externalIdentifier);
+							continue;
+						}
 						pdfs.failed++;
 						recordError(fileTarget, fileStage, error);
 					}
@@ -174,6 +180,13 @@ export async function syncPages({
 			}
 		}
 	}
+	let warning = "";
+	if (textless.size) {
+		const examples = Array.from(textless).slice(0, 5).join(", ");
+		warning = `Skipped ${textless.size} PDF(s) without extractable text (pdf_no_text). OCR is unavailable. Any previous copies were retained. Examples: ${examples}.`;
+		// The connector SDK has no warning return type. Never log names or URLs.
+		console.warn(warning);
+	}
 	const failed = counts.failed + pdfs.failed;
 	if (failed) {
 		const omitted =
@@ -182,16 +195,21 @@ export async function syncPages({
 			? ` PDFs had ${pdfs.written} written, ${pdfs.unchanged} unchanged, ${pdfs.failed} errors.`
 			: "";
 		throw new Error(
-			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo} Cleanup skipped. ${errors.join(", ")}${omitted}.`,
+			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo} Cleanup skipped. ${errors.join(", ")}${omitted}.${warning ? ` ${warning}` : ""}`,
 		);
 	}
+	if (!updated.size && textless.size) return;
 	if (!updated.size && currentSources.length)
 		malformed(
 			"Empty Confluence import. Check access and source selection. No sources removed.",
 		);
 	let removed = 0;
 	for (const source of currentSources) {
-		if (!source.externalIdentifier || updated.has(source.externalIdentifier))
+		if (
+			!source.externalIdentifier ||
+			updated.has(source.externalIdentifier) ||
+			textless.has(source.externalIdentifier)
+		)
 			continue;
 		try {
 			await api.deleteKnowledgeSource({

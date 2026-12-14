@@ -258,11 +258,11 @@ test("corrupt, textless, denied and oversize PDFs preserve valid text, sibling f
 	await assert.rejects(run({}, [old]), (err) => {
 		assert.match(
 			err.message,
-			/2 pages, 2 written.*1 written, 0 unchanged, 4 errors.*Cleanup skipped/,
+			/2 pages, 2 written.*1 written, 0 unchanged, 3 errors.*Cleanup skipped/,
 		);
 		assert.match(
 			err.message,
-			/att20.*pdf_invalid.*att21.*pdf_no_text.*att22.*403.*att23.*size/,
+			/att20.*pdf_invalid.*att22.*403.*att23.*size.*Skipped 1 PDF.*pdf_no_text.*pdf:1:21/,
 		);
 		assert.doesNotMatch(err.message, /mock-token|Policy.pdf|private-signature/);
 		return true;
@@ -476,4 +476,51 @@ test("page and folder imports also discover PDF-only pages", async (t) => {
 		sources[0].contentHashOrTimestamp,
 		sources[1].contentHashOrTimestamp,
 	);
+});
+
+test("a textless PDF emits one safe warning, retains its last readable source and allows other work", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	const { run, removed, chunks, sources } = harness(t, (path) => {
+		if (path.endsWith("/pages/1")) return page(1, "<p>Body</p>");
+		if (path.endsWith("/attachments"))
+			return { results: [file(12, "Sensitive.pdf"), file(13)] };
+		if (path.endsWith("/att12/download")) return makePdf("", "");
+		if (path.endsWith("/att13/download")) return makePdf("", "Readable");
+		return inventory(path);
+	});
+	await run({}, [
+		old,
+		{ externalIdentifier: "99", knowledgeSourceId: "obsolete" },
+	]);
+	assert.deepEqual(removed, ["obsolete"]);
+	assert.deepEqual(
+		sources.map((s) => s.externalIdentifier),
+		["1", "pdf:1:13"],
+	);
+	assert.equal(chunks.length, 2);
+	assert.equal(chunks[1].data.pdfPage, 2);
+	assert.equal(warnings.mock.callCount(), 1);
+	const [warning] = warnings.mock.calls[0].arguments;
+	assert.match(warning, /Skipped 1 PDF.*pdf_no_text.*pdf:1:12/);
+	assert.doesNotMatch(warning, /Sensitive|token|https:|signature/);
+});
+
+test("an entirely textless import is nonfatal and cannot clear previous sources", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	const { run, removed, chunks, sources } = harness(t, (path) => {
+		if (path.endsWith("/pages/1")) return page(1);
+		if (path.endsWith("/attachments"))
+			return { results: Array.from({ length: 7 }, (_, i) => file(i + 12)) };
+		if (path.endsWith("/download")) return makePdf(" ");
+		return inventory(path);
+	});
+	await run({}, [
+		old,
+		{ externalIdentifier: "3", knowledgeSourceId: "old-page" },
+	]);
+	await run({}, []);
+	assert.equal(warnings.mock.callCount(), 2);
+	assert.match(warnings.mock.calls[0].arguments[0], /Skipped 7 PDF/);
+	assert.equal(warnings.mock.calls[0].arguments[0].match(/pdf:1:/g).length, 5);
+	assert.deepEqual([removed, chunks, sources], [[], [], []]);
 });

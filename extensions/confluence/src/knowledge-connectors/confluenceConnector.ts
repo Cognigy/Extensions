@@ -98,7 +98,7 @@ export const confluenceConnector = createKnowledgeConnector({
 			params: { required: false },
 			defaultValue: false,
 			description:
-				"Import the text of each attached PDF as a separate source with the page's tags. Up to 10 MiB and 500 pages per file. No OCR. Turning this off removes PDF sources on the next complete sync.",
+				"Each PDF inherits the page's tags. Up to 10 MiB and 500 pages per file. PDFs without text are skipped with a warning and any previous copies are kept. No OCR. Turning this off removes PDF sources on the next complete sync.",
 		},
 		{
 			key: "syncLabels",

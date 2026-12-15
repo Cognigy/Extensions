@@ -75,9 +75,9 @@ Imports published Salesforce Knowledge articles into a Cognigy Knowledge Store a
 **Setup**
 
 1. Choose the **Salesforce Connected App** connection.
-2. Open **Knowledge Object**. It loads the Knowledge objects from Salesforce. If it shows *Not connected: <reason>*, the connection is wrong and the reason says why. *Auto-detect (connected to <domain>)* means the connection works.
-3. Optionally choose an **Article Record Type** (e.g. *Support KB*) to import only that type. It loads from the chosen object and defaults to *All record types*. A knowledge base kept as a record type in a shared Knowledge object (one `__kav` object, several record types) is imported on its own this way. Changing it later removes the sources of the other types on the next full sync, within the **Max Deletions (%)** safety limit.
-4. Pick the **Content Field** (the article body) and, optionally, the **Summary Field**. Both lists load from the chosen object. Leave Content Field on Auto-detect to import every custom long text and rich text field.
+2. Leave **Knowledge Object** on `auto` to use `Knowledge__kav` (or `Knowledge_Article__kav`), or the only Knowledge object the user can read. If the org has several, type the API name of the one to import (e.g. `Knowledge__kav`). Connector fields are plain text inputs because Cognigy does not load dropdown options for Knowledge Connector fields, so the values are checked when the sync runs. A wrong object, record type or field name stops the sync with the valid names listed in the error, and the existing knowledge is kept. Find the names in Salesforce under Setup > Object Manager > Knowledge.
+3. Optionally type an **Article Record Type** (the API name, e.g. `Support_KB`, or its label) to import only that type. `all` (the default) imports every type, and `master` imports articles with no record type. A name that does not exist fails the sync and lists the record types the user can see. A knowledge base kept as a record type in a shared Knowledge object (one `__kav` object, several record types) is imported on its own this way. Changing it later removes the sources of the other types on the next full sync, within the **Max Deletions (%)** safety limit.
+4. Optionally type the **Content Field** (the article body, e.g. `Answer__c`) and the **Summary Field** (e.g. `Summary`) as API names. Leave Content Field on `auto` to import every custom long text and rich text field, and Summary Field on `none` for no summary chunk. Names are checked against `[A-Za-z_][A-Za-z0-9_]*` and the object's fields before any query runs.
 
 Before every sync the connector checks the configured fields against the object. Fields the object doesn't have are skipped with a warning that lists the text fields it does have, instead of failing the whole sync.
 
@@ -92,7 +92,7 @@ Tags are optional. **Also Tag With Salesforce** adds tags taken from each articl
 
 **How a sync works**
 
-- Queries `PublishStatus = 'Online'`, `IsLatestVersion = true` articles in the configured language from the chosen `__kav` object. Auto-detect uses `Knowledge__kav` (or `Knowledge_Article__kav`), or the only Knowledge object the user can read.
+- Queries `PublishStatus = 'Online'`, `IsLatestVersion = true` articles in the configured language from the chosen `__kav` object. `auto` uses `Knowledge__kav` (or `Knowledge_Article__kav`), or the only Knowledge object the user can read.
 - Converts rich text to Markdown (headings, lists, tables, links), one section per field, and imports plain long text as written, and splits it into chunks at field and paragraph boundaries. Every chunk starts with the article title, and stores `articleNumber`, `role`, `url`, `section` and `language` as metadata.
 - Unchanged articles are skipped (content hash) without an API call, so only new and changed articles are re-imported, and a long sync spends its time on them.
 - Articles no longer published are deleted in Full mode, but never more than **Max Deletions (%)** of the store in 1 sync, and never when the sync stopped early or most articles failed.

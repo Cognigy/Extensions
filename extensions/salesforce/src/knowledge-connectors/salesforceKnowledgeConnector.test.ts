@@ -201,6 +201,19 @@ describe("salesforceKnowledgeConnector", () => {
         assert.strictEqual(api.deleteKnowledgeSource.mock.callCount(), 0);
     });
 
+    it("stops with the valid fields listed when a typed content or summary field does not exist", async () => {
+        for (const wrong of [{ contentField: "Nope__c" }, { summaryField: "Typo" }, { agentFields: ["KB_Content__c", "Nope__c"] }]) {
+            mockSalesforce();
+            const api = makeApi();
+            await assert.rejects(
+                run(api, config(wrong), [{ knowledgeSourceId: "a", externalIdentifier: "000001:agent" }]),
+                /Field\(s\) not found on FAQ__kav: .*Text fields on FAQ__kav: .*KB_Content__c.*Existing knowledge was kept/
+            );
+            assert.strictEqual(api.upsertKnowledgeSource.mock.callCount(), 0);
+            assert.strictEqual(api.deleteKnowledgeSource.mock.callCount(), 0);
+        }
+    });
+
     it("keeps existing knowledge when a full sync returns no articles", async () => {
         mockSalesforce([]);
         const api = makeApi();

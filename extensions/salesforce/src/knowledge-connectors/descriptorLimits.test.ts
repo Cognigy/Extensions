@@ -14,4 +14,16 @@ describe("Knowledge Connector descriptor limits", () => {
             .map((f) => `${f.key} (${f.description.length})`);
         assert.deepStrictEqual(tooLong, []);
     });
+
+    // Cognigy does not run optionsResolver on Knowledge Connector fields and the API accepts
+    // any string, so org-specific values are plain text inputs that the connector validates.
+    it("uses plain text inputs without optionsResolver for org-specific values", () => {
+        const fields = salesforceKnowledgeConnector.fields as readonly any[];
+        for (const key of ["knowledgeApiName", "recordType", "summaryField", "contentField"]) {
+            const field = fields.find((f) => f.key === key);
+            assert.strictEqual(field?.type, "text", `${key} type`);
+            assert.strictEqual(field?.optionsResolver, undefined, `${key} optionsResolver`);
+        }
+        assert.strictEqual(fields.some((f) => f.optionsResolver), false);
+    });
 });

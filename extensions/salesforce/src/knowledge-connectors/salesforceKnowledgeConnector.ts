@@ -83,116 +83,18 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
         {
             key: "knowledgeApiName",
             label: "Knowledge Object",
-            type: "select",
+            type: "text",
             defaultValue: "auto",
-            description: "Loads from Salesforce once the connection is chosen. \"Not connected\" shows the reason. Auto-detect uses the standard Knowledge object, or the only one found.",
-            params: {
-                required: true,
-                options: [{ label: "Auto-detect", value: "auto" }]
-            },
-            optionsResolver: {
-                dependencies: ["oauthConnection"] as string[],
-                // Cognigy runs resolver functions in isolation: everything they use
-                // must be defined inside the function (no imports or outer constants).
-                resolverFunction: async ({ api, config }) => {
-                    const fail = (reason: string) => [{ label: `Not connected: ${reason}`.slice(0, 150), value: "auto" }];
-                    const conn = config.oauthConnection;
-                    if (!conn?.consumerKey || !conn?.consumerSecret || !conn?.instanceUrl) return fail("choose a Salesforce Connected App connection");
-                    let raw = String(conn.instanceUrl).trim();
-                    if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
-                    let host = "";
-                    try { host = new URL(raw).hostname.toLowerCase(); } catch { return fail(`Instance URL "${conn.instanceUrl}" is not a URL`); }
-                    if (/(^|\.)(cognigy\.(ai|cloud|com)|nicecxone\.com|niceincontact\.com)$/.test(host)) return fail("Instance URL is a Cognigy address. Use https://<domain>.my.salesforce.com");
-                    host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
-                        .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
-                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
-                        .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
-                    const base = `https://${host}`;
-                    let token: string | undefined;
-                    try {
-                        const auth: any = await api.httpRequest({
-                            method: "POST",
-                            url: `${base}/services/oauth2/token`,
-                            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                            // @ts-ignore
-                            data: `grant_type=client_credentials&client_id=${encodeURIComponent(conn.consumerKey)}&client_secret=${encodeURIComponent(conn.consumerSecret)}`
-                        });
-                        token = auth?.data?.access_token;
-                        if (!token) return fail(`HTTP ${auth?.status ?? "?"} ${auth?.data?.error ?? ""} ${auth?.data?.error_description ?? ""}`.trim());
-                    } catch (error: any) {
-                        const d = error?.response?.data;
-                        return fail(`${d?.error ?? error?.message ?? "token request failed"} ${d?.error_description ?? ""} at ${base}`.trim());
-                    }
-                    const res: any = await api.httpRequest({
-                        method: "GET",
-                        url: `${base}/services/data/v62.0/sobjects`,
-                        headers: { Authorization: `Bearer ${token}` }
-                    });
-                    const objects = (res?.data?.sobjects ?? [])
-                        .filter((o: any) => /__kav$/i.test(o?.name ?? "") && o.queryable !== false)
-                        .map((o: any) => ({ label: `${o.label} (${o.name})`, value: o.name }));
-                    if (objects.length === 0) return fail("connected, but no Knowledge object (*__kav) is readable by the Run As user");
-                    return [{ label: `Auto-detect (connected to ${host})`, value: "auto" }, ...objects];
-                }
-            }
+            description: "API name of the Knowledge object, e.g. Knowledge__kav (Setup > Object Manager). auto uses the standard object, or the only *__kav found. A wrong name lists the valid ones.",
+            params: { required: true }
         },
         {
             key: "recordType",
             label: "Article Record Type",
-            type: "select",
+            type: "text",
             defaultValue: "all",
-            description: "Import only articles of one record type, e.g. Support KB. Loads from the Knowledge Object once the connection is chosen. Default: all record types.",
-            params: {
-                required: false,
-                options: [{ label: "All record types", value: "all" }]
-            },
-            optionsResolver: {
-                dependencies: ["oauthConnection", "knowledgeApiName"] as string[],
-                // Self-contained for the same reason as the Knowledge Object resolver
-                resolverFunction: async ({ api, config }) => {
-                    const all = { label: "All record types", value: "all" };
-                    const conn = config.oauthConnection;
-                    const objectName = String(config.knowledgeApiName ?? "");
-                    if (!conn?.consumerKey || !conn?.consumerSecret || !conn?.instanceUrl) return [all];
-                    let raw = String(conn.instanceUrl).trim();
-                    if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
-                    let host = "";
-                    try { host = new URL(raw).hostname.toLowerCase(); } catch { return [all]; }
-                    host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
-                        .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
-                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
-                        .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
-                    const base = `https://${host}`;
-                    try {
-                        const auth: any = await api.httpRequest({
-                            method: "POST",
-                            url: `${base}/services/oauth2/token`,
-                            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                            // @ts-ignore
-                            data: `grant_type=client_credentials&client_id=${encodeURIComponent(conn.consumerKey)}&client_secret=${encodeURIComponent(conn.consumerSecret)}`
-                        });
-                        const token = auth?.data?.access_token;
-                        if (!token) return [all];
-                        let name = objectName;
-                        if (!/__kav$/i.test(name)) {
-                            const list: any = await api.httpRequest({ method: "GET", url: `${base}/services/data/v62.0/sobjects`, headers: { Authorization: `Bearer ${token}` } });
-                            const kav = (list?.data?.sobjects ?? []).filter((o: any) => /__kav$/i.test(o?.name ?? ""));
-                            const std = kav.find((o: any) => /^knowledge(_article)?__kav$/i.test(o.name));
-                            name = (std ?? (kav.length === 1 ? kav[0] : undefined))?.name ?? "";
-                            if (!name) return [all];
-                        }
-                        const res: any = await api.httpRequest({ method: "GET", url: `${base}/services/data/v62.0/sobjects/${encodeURIComponent(name)}/describe`, headers: { Authorization: `Bearer ${token}` } });
-                        const types = (res?.data?.recordTypeInfos ?? [])
-                            .filter((r: any) => r?.developerName && r.developerName !== "Master" && r.active !== false && r.available !== false)
-                            .map((r: any) => ({ label: `${r.name} (${r.developerName})`.slice(0, 150), value: r.developerName }));
-                        // Articles saved without a record type show up as "Master"
-                        const none = types.length > 0 ? [{ label: "No record type (Master)", value: "master" }] : [];
-                        return [all, ...types, ...none];
-                    } catch {
-                        return [all];
-                    }
-                }
-            }
+            description: "Import one record type: its API name (Setup > Object Manager > Knowledge > Record Types), e.g. Support_KB. all = every type, master = no record type. A wrong name lists the valid ones.",
+            params: { required: false }
         },
         {
             key: "language",
@@ -205,115 +107,25 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
         {
             key: "summaryField",
             label: "Summary Field",
-            type: "select",
+            type: "text",
             defaultValue: "none",
-            description: "Optional. Imported first as its own chunk. Not required: Knowledge AI searches all imported text by meaning, but a summary in customer words can improve matching.",
-            params: { options: [{ label: "None", value: "none" }, { label: "Summary", value: "Summary" }] },
-            optionsResolver: {
-                dependencies: ["oauthConnection", "knowledgeApiName"] as string[],
-                // Self-contained for the same reason as the Knowledge Object resolver
-                resolverFunction: async ({ api, config }) => {
-                    const none = { label: "None", value: "none" };
-                    const conn = config.oauthConnection;
-                    const objectName = String(config.knowledgeApiName ?? "");
-                    if (!conn?.consumerKey || !conn?.consumerSecret || !conn?.instanceUrl) return [none];
-                    let raw = String(conn.instanceUrl).trim();
-                    if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
-                    let host = "";
-                    try { host = new URL(raw).hostname.toLowerCase(); } catch { return [none]; }
-                    host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
-                        .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
-                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
-                        .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
-                    const base = `https://${host}`;
-                    try {
-                        const auth: any = await api.httpRequest({
-                            method: "POST",
-                            url: `${base}/services/oauth2/token`,
-                            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                            // @ts-ignore
-                            data: `grant_type=client_credentials&client_id=${encodeURIComponent(conn.consumerKey)}&client_secret=${encodeURIComponent(conn.consumerSecret)}`
-                        });
-                        const token = auth?.data?.access_token;
-                        if (!token) return [none];
-                        let name = objectName;
-                        if (!/__kav$/i.test(name)) {
-                            const list: any = await api.httpRequest({ method: "GET", url: `${base}/services/data/v62.0/sobjects`, headers: { Authorization: `Bearer ${token}` } });
-                            const kav = (list?.data?.sobjects ?? []).filter((o: any) => /__kav$/i.test(o?.name ?? ""));
-                            const std = kav.find((o: any) => /^knowledge(_article)?__kav$/i.test(o.name));
-                            name = (std ?? (kav.length === 1 ? kav[0] : undefined))?.name ?? "";
-                            if (!name) return [none];
-                        }
-                        const res: any = await api.httpRequest({ method: "GET", url: `${base}/services/data/v62.0/sobjects/${encodeURIComponent(name)}/describe`, headers: { Authorization: `Bearer ${token}` } });
-                        const fields = (res?.data?.fields ?? [])
-                            .filter((f: any) => f.type === "textarea" || (f.type === "string" && /summary/i.test(f.name)))
-                            .map((f: any) => ({ label: `${f.label} (${f.name})`, value: f.name }));
-                        return [none, ...fields];
-                    } catch {
-                        return [none];
-                    }
-                }
-            }
+            description: "Optional field API name, e.g. Summary (Setup > Object Manager > Knowledge > Fields). Imported first as its own chunk. none = no summary chunk. A wrong name lists the valid fields.",
+            params: { required: false }
         },
         {
             key: "contentField",
             label: "Content Field",
-            type: "select",
+            type: "text",
             defaultValue: "auto",
-            description: "The article body. Auto-detect imports every custom long text and rich text field. Use Additional Content Fields below when the content is split across several fields.",
-            params: { options: [{ label: "Auto-detect (all long and rich text fields)", value: "auto" }] },
-            optionsResolver: {
-                dependencies: ["oauthConnection", "knowledgeApiName"] as string[],
-                // Self-contained for the same reason as the Knowledge Object resolver
-                resolverFunction: async ({ api, config }) => {
-                    const auto = { label: "Auto-detect (all long and rich text fields)", value: "auto" };
-                    const conn = config.oauthConnection;
-                    const objectName = String(config.knowledgeApiName ?? "");
-                    if (!conn?.consumerKey || !conn?.consumerSecret || !conn?.instanceUrl) return [auto];
-                    let raw = String(conn.instanceUrl).trim();
-                    if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
-                    let host = "";
-                    try { host = new URL(raw).hostname.toLowerCase(); } catch { return [auto]; }
-                    host = host.replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com")
-                        .replace(/\.sandbox\.lightning\.force\.com$/, ".sandbox.my.salesforce.com")
-                        .replace(/\.develop\.lightning\.force\.com$/, ".develop.my.salesforce.com")
-                        .replace(/\.lightning\.force\.com$/, ".my.salesforce.com");
-                    const base = `https://${host}`;
-                    try {
-                        const auth: any = await api.httpRequest({
-                            method: "POST",
-                            url: `${base}/services/oauth2/token`,
-                            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                            // @ts-ignore
-                            data: `grant_type=client_credentials&client_id=${encodeURIComponent(conn.consumerKey)}&client_secret=${encodeURIComponent(conn.consumerSecret)}`
-                        });
-                        const token = auth?.data?.access_token;
-                        if (!token) return [auto];
-                        let name = objectName;
-                        if (!/__kav$/i.test(name)) {
-                            const list: any = await api.httpRequest({ method: "GET", url: `${base}/services/data/v62.0/sobjects`, headers: { Authorization: `Bearer ${token}` } });
-                            const kav = (list?.data?.sobjects ?? []).filter((o: any) => /__kav$/i.test(o?.name ?? ""));
-                            const std = kav.find((o: any) => /^knowledge(_article)?__kav$/i.test(o.name));
-                            name = (std ?? (kav.length === 1 ? kav[0] : undefined))?.name ?? "";
-                            if (!name) return [auto];
-                        }
-                        const res: any = await api.httpRequest({ method: "GET", url: `${base}/services/data/v62.0/sobjects/${encodeURIComponent(name)}/describe`, headers: { Authorization: `Bearer ${token}` } });
-                        const fields = (res?.data?.fields ?? [])
-                            .filter((f: any) => f.type === "textarea" && !/^summary$/i.test(f.name))
-                            .map((f: any) => ({ label: `${f.label} (${f.name})`, value: f.name }));
-                        return [auto, ...fields];
-                    } catch {
-                        return [auto];
-                    }
-                }
-            }
+            description: "Article body field API name, e.g. Answer__c (Setup > Object Manager > Knowledge > Fields). auto imports every custom long and rich text field. A wrong name lists the valid fields.",
+            params: { required: false }
         },
         {
             key: "agentFields",
             label: "Additional Content Fields",
             type: "textArray",
             defaultValue: [],
-            description: "Optional API names of more fields, imported in order after Summary and Content. If Content Field is Auto-detect and this has entries, only these are imported.",
+            description: "Optional API names of more fields, imported in order after Summary and Content. If Content Field is auto and this has entries, only these are imported.",
             params: { required: false }
         },
         {
@@ -507,7 +319,13 @@ export const salesforceKnowledgeConnector = createKnowledgeConnector({
             return canonicalFields(objectFields, wanted.filter((f) => !missing.includes(f)));
         };
         supervisorFields = dropMissing("Supervisor field(s)", supervisorFields);
-        const chosen = dropMissing("Content field(s)", [...summaryFields, ...contentFields, ...extraFields]);
+        // The fields are typed by hand, so a wrong name must stop the sync with the valid ones listed
+        const wantedAgentFields = [...summaryFields, ...contentFields, ...extraFields];
+        const missingAgentFields = missingFields(objectFields, wantedAgentFields);
+        if (missingAgentFields.length > 0) {
+            throw new Error(`[Salesforce KC] Field(s) not found on ${apiName}: ${missingAgentFields.join(", ")}. Check Summary Field, Content Field and Additional Content Fields. Text fields on ${apiName}: ${describeContentFields(objectFields)}. Existing knowledge was kept.`);
+        }
+        const chosen = dropMissing("Content field(s)", wantedAgentFields);
         // A manager-only field must never reach agent sources, so a field in both lists stops the sync
         const managerOnly = new Set(supervisorFields);
         const overlap = chosen.filter((f) => managerOnly.has(f));

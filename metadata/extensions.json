@@ -1005,8 +1005,8 @@
     {
       "name": "salesforce",
       "label": "Salesforce",
-      "version": "4.3.0",
-      "downloadUrl": "https://github.com/Cognigy/Extensions/releases/download/salesforce430/salesforce.tar.gz",
+      "version": "4.8.1",
+      "downloadUrl": "https://github.com/Cognigy/Extensions/releases/download/salesforce481/salesforce481.tar.gz",
       "infoUrl": "https://support.cognigy.com/hc/en-us/articles/17486186819612-Getting-Started-with-Salesforce",
       "description": "Perform Salesforce operations",
       "longDescription": "Salesforce in cooperation with the Cognigy Salesforce Extension provides the maintenance of Contacts, Accounts, Events, Products, and more. Therefore, the AI Agent is able to search for helpful knowledge articles and create or retrieve an entity, such as a case in order to use the same processes as the human agents.",
@@ -1042,6 +1042,12 @@
           "defaultLabel": "Entity Request",
           "description": "Sends a custom request to the Salesforce API",
           "tags": ["entity"]
+        },
+        {
+          "type": "uploadAttachmentToCase",
+          "defaultLabel": "Upload Attachment to Case",
+          "description": "Upload files from the conversation to a Salesforce Case",
+          "tags": ["case", "attachment"]
         }
       ]
     },

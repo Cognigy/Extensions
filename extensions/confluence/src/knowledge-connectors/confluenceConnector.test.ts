@@ -34,7 +34,12 @@ describe("confluenceConnector", () => {
 				() => Promise.resolve(deleteKnowledgeSourceResult) as any,
 			),
 			upsertKnowledgeSource: mock.fn(
-				() => Promise.resolve(upsertKnowledgeSourceResult) as any,
+				(s: any) =>
+					Promise.resolve(
+						s.description.startsWith("[Confluence]")
+							? upsertKnowledgeSourceResult
+							: null,
+					) as any,
 			),
 			createKnowledgeChunk: mock.fn(
 				() => Promise.resolve(createKnowledgeChunkResult) as any,
@@ -125,7 +130,7 @@ describe("confluenceConnector", () => {
 
 		// Knowledge source upsert
 		assert.partialDeepStrictEqual(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0],
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0],
 			{
 				name: "Page Title",
 				description: "Data from Page Title",
@@ -135,7 +140,7 @@ describe("confluenceConnector", () => {
 			},
 		);
 		assert.ok(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0]
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0]
 				.contentHashOrTimestamp,
 		);
 
@@ -229,11 +234,16 @@ describe("confluenceConnector", () => {
 				next: "/wiki/api/v2/folders/123/descendants?cursor=child1",
 			},
 		});
-		mockApi.upsertKnowledgeSource.mock.mockImplementation(() =>
+		mockApi.upsertKnowledgeSource.mock.mockImplementation((s: any) =>
 			Promise.resolve(
-				mockApi.upsertKnowledgeSource.mock.callCount() > 0
-					? { knowledgeSourceId: "source-456" }
-					: { knowledgeSourceId: "source-123" },
+				!s.description.startsWith("[Confluence]")
+					? null
+					: {
+							knowledgeSourceId:
+								s.externalIdentifier === "page-456"
+									? "source-456"
+									: "source-123",
+						},
 			),
 		);
 
@@ -259,7 +269,7 @@ describe("confluenceConnector", () => {
 
 		// Knowledge source upsert
 		assert.partialDeepStrictEqual(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0],
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0],
 			{
 				name: "Child page",
 				description: "Data from Child page",
@@ -269,11 +279,11 @@ describe("confluenceConnector", () => {
 			},
 		);
 		assert.ok(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0]
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0]
 				.contentHashOrTimestamp,
 		);
 		assert.partialDeepStrictEqual(
-			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0],
+			mockApi.upsertKnowledgeSource.mock.calls[3].arguments[0],
 			{
 				name: "Child page of a child page",
 				description: "Data from Child page of a child page",
@@ -283,7 +293,7 @@ describe("confluenceConnector", () => {
 			},
 		);
 		assert.ok(
-			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0]
+			mockApi.upsertKnowledgeSource.mock.calls[3].arguments[0]
 				.contentHashOrTimestamp,
 		);
 
@@ -362,7 +372,7 @@ describe("confluenceConnector", () => {
 
 		// Knowledge source upsert
 		assert.partialDeepStrictEqual(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0],
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0],
 			{
 				name: "Page Title",
 				description: "Data from Page Title",
@@ -419,7 +429,7 @@ describe("confluenceConnector", () => {
 
 		// Knowledge source upsert
 		assert.partialDeepStrictEqual(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0],
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0],
 			{
 				name: "New page Title",
 				description: "Data from New page Title",
@@ -477,7 +487,7 @@ describe("confluenceConnector", () => {
 
 		// Knowledge source upsert
 		assert.partialDeepStrictEqual(
-			mockApi.upsertKnowledgeSource.mock.calls[0].arguments[0],
+			mockApi.upsertKnowledgeSource.mock.calls[1].arguments[0],
 			{
 				name: "Page Title",
 				description: "Data from Page Title",

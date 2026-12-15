@@ -17,7 +17,10 @@ const run = () =>
 			sourceTags: [],
 		},
 		api: {
-			upsertKnowledgeSource: async () => ({ knowledgeSourceId: "1" }),
+			upsertKnowledgeSource: async (s: any) =>
+				s.description.startsWith("[Confluence]")
+					? { knowledgeSourceId: "1" }
+					: null,
 			createKnowledgeChunk: async (c: any) => {
 				chunks.push(c);
 			},

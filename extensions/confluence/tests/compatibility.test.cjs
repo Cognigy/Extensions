@@ -187,7 +187,13 @@ test("an existing connector needs no Domain, discovery or migration of page IDs"
 		`${site}/wiki/api/v2/pages/17`,
 		`${site}/wiki/api/v2/pages/17?body-format=storage`,
 	]);
-	assert.equal(upserts.length, 1);
+	assert.equal(upserts.length, 2);
+	assert.match(upserts[0].description, /Incomplete/);
+	assert.doesNotMatch(upserts[1].description, /Incomplete/);
+	assert.equal(
+		upserts[0].contentHashOrTimestamp,
+		upserts[1].contentHashOrTimestamp,
+	);
 	assert.equal(upserts[0].externalIdentifier, "17");
 	assert.deepEqual(upserts[0].tags, ["original"]);
 	assert.deepEqual(removed, []);

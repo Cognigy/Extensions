@@ -3,7 +3,7 @@ import type { IKnowledge } from "@cognigy/extension-tools";
 
 // chunkCount may still be the declared count after Cognigy rejects a chunk.
 // An unchanged upsert can update the description without replaying the write.
-const INCOMPLETE =
+export const INCOMPLETE =
 	"[Confluence] Incomplete chunk write. Resync after resolving the error.";
 
 export function planSource(

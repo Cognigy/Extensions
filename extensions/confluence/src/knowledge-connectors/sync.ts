@@ -8,7 +8,7 @@ import {
 	SourceChunkLimitError,
 } from "./helper/chunkLimits";
 import { pdfChunks, pdfSource } from "./helper/pdf";
-import { markIncomplete, planSource } from "./helper/recovery";
+import { INCOMPLETE, markIncomplete, planSource } from "./helper/recovery";
 import {
 	type ChunkContent,
 	calculateContentHash,
@@ -97,18 +97,30 @@ export async function syncPages({
 				previous.get(id),
 			);
 			if (rebuild) stage = "incomplete source rebuild";
-			const result = await api.upsertKnowledgeSource(source);
+			// Persist the pending marker in the very first write. A timeout can
+			// happen after the platform has already committed the declared count.
+			const before = previous.get(id);
+			const staged =
+				rebuild ||
+				before?.contentHashOrTimestamp !== source.contentHashOrTimestamp ||
+				before?.chunkCount !== source.chunkCount;
+			const result = await api.upsertKnowledgeSource(
+				staged ? { ...source, description: INCOMPLETE } : source,
+			);
 			if (result === null) {
 				if (rebuild) {
 					// Never certify a known incomplete source as unchanged.
-					if (!(await markIncomplete(api, source))) unmarked++;
 					malformed("Cognigy declined a required source rebuild.");
 				}
-				stats.unchanged++;
-				report.unchanged += chunks.length;
 			} else {
 				if (!result?.knowledgeSourceId)
 					malformed("Missing Knowledge Source ID.");
+				if (!staged) {
+					// The platform requested chunks for a source the inventory showed
+					// as unchanged. Recover via a fresh inventory on the next run.
+					if (!(await markIncomplete(api, source))) unmarked++;
+					malformed("Source changed during metadata update.");
+				}
 				writingChunks = source;
 				for (const [index, chunk] of chunks.entries()) {
 					stage = `chunk ${index + 1}/${chunks.length} (${chunk.text.length} chars) write`;
@@ -118,8 +130,22 @@ export async function syncPages({
 					});
 					report.acknowledged++;
 				}
-				stats.written++;
+				writingChunks = undefined;
 			}
+			// An unchanged digest and count update only metadata. A new source
+			// here signals concurrent changes, so never claim success in that case.
+			if (staged) {
+				stage = "completion confirmation";
+				const done = await api.upsertKnowledgeSource(source);
+				if (done !== null) {
+					if (!(await markIncomplete(api, source))) unmarked++;
+					malformed("Source changed during completion.");
+				}
+			}
+			if (result === null) {
+				stats.unchanged++;
+				report.unchanged += chunks.length;
+			} else stats.written++;
 			updated.add(id);
 		} catch (error) {
 			stats.failed++;
@@ -202,7 +228,8 @@ export async function syncPages({
 						);
 					} catch (error) {
 						if (asError(error).category === "pdf_no_text") {
-							// The file is still in scope. Retain any last readable version.
+							// Only a fully parsed file proves that its former text is obsolete.
+							// Defer removal until all other work has succeeded.
 							textless.add(externalIdentifier);
 							continue;
 						}
@@ -219,7 +246,7 @@ export async function syncPages({
 	let warning = "";
 	if (textless.size) {
 		const examples = Array.from(textless).slice(0, 5).join(", ");
-		warning = `Skipped ${textless.size} PDF(s) without extractable text (pdf_no_text). OCR is unavailable. Any previous copies were retained. Examples: ${examples}.`;
+		warning = `Skipped ${textless.size} PDF(s) without extractable text (pdf_no_text). OCR is unavailable. Old copies are removed only after a successful import. Examples: ${examples}.`;
 		// The connector SDK has no warning return type. Never log names or URLs.
 		console.warn(warning);
 	}
@@ -237,8 +264,7 @@ export async function syncPages({
 			`Confluence import incomplete. ${pages.length} pages, ${counts.written} written, ${counts.unchanged} unchanged, ${counts.empty} empty, ${counts.failed} failed.${pdfInfo}${report.summary()}${recovery} Cleanup skipped. ${errors.join(", ")}${omitted}.${warning ? ` ${warning}` : ""}`,
 		);
 	}
-	if (!updated.size && textless.size) return;
-	if (!updated.size && currentSources.length)
+	if (!updated.size && !textless.size && currentSources.length)
 		malformed(
 			"Empty Confluence import. Check access and source selection. No sources removed.",
 		);
@@ -247,7 +273,7 @@ export async function syncPages({
 		if (
 			!source.externalIdentifier ||
 			updated.has(source.externalIdentifier) ||
-			textless.has(source.externalIdentifier)
+			(!updated.size && !textless.has(source.externalIdentifier))
 		)
 			continue;
 		try {

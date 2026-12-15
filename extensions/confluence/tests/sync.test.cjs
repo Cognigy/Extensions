@@ -39,6 +39,7 @@ function scenario(t, options = {}) {
 	};
 	const api = {
 		async upsertKnowledgeSource(source) {
+			if (!source.description.startsWith("[Confluence]")) return null;
 			sources.push(source);
 			return { knowledgeSourceId: source.externalIdentifier };
 		},
@@ -293,7 +294,8 @@ for (const root of ["folder", "pages"]) {
 test("multiple independent failures, unchanged and empty pages keep the last valid source", async (t) => {
 	const { run, deleted, chunks } = scenario(t, {
 		api: {
-			async upsertKnowledgeSource({ externalIdentifier: id }) {
+			async upsertKnowledgeSource({ externalIdentifier: id, description }) {
+				if (!description.startsWith("[Confluence]")) return null;
 				if (id === "3") throw new Error("private page data");
 				return id === "4" ? null : { knowledgeSourceId: id };
 			},
@@ -386,6 +388,7 @@ test("label-only changes update source tags without forcing a chunk rewrite", as
 	const { run, chunks } = scenario(t, {
 		api: {
 			async upsertKnowledgeSource(source) {
+				if (!source.description.startsWith("[Confluence]")) return null;
 				updates.push(source);
 				return updates.length === 1 ? { knowledgeSourceId: "1" } : null;
 			},
@@ -524,6 +527,7 @@ test("explicit quota errors survive the example limit without exposing SDK error
 	const { run, deleted } = scenario(t, {
 		api: {
 			async upsertKnowledgeSource(source) {
+				if (!source.description.startsWith("[Confluence]")) return null;
 				if (source.externalIdentifier === "10") return null;
 				if (source.externalIdentifier === "9")
 					throw {

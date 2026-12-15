@@ -57,7 +57,7 @@ function fixture(t, options = {}) {
 			api: {
 				async upsertKnowledgeSource(s) {
 					writes.push(s);
-					return { knowledgeSourceId: "1" };
+					return writes.length === 1 ? { knowledgeSourceId: "1" } : null;
 				},
 				async createKnowledgeChunk(c) {
 					chunks.push(c);
@@ -98,7 +98,9 @@ for (const config of [
 			),
 		);
 		assert.equal(h.chunks[0].data.url, `${site}/wiki/spaces/DOC/pages/1`);
-		assert.equal(h.writes.length, 1);
+		assert.equal(h.writes.length, 2);
+		assert.match(h.writes[0].description, /Incomplete/);
+		assert.doesNotMatch(h.writes[1].description, /Incomplete/);
 	});
 }
 for (const setting of ["mismatch", "deny"])

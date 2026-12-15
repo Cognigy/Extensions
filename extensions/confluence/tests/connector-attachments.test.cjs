@@ -70,6 +70,7 @@ function harness(t, handler, settings = {}) {
 	});
 	const api = {
 		async upsertKnowledgeSource(s) {
+			if (!s.description.startsWith("[Confluence]")) return null;
 			sources.push(s);
 			return settings.unchanged
 				? null
@@ -482,7 +483,7 @@ test("page and folder imports also discover PDF-only pages", async (t) => {
 	);
 });
 
-test("a textless PDF emits one safe warning, retains its last readable source and allows other work", async (t) => {
+test("a textless PDF emits one safe warning, removes its last readable source and allows other work", async (t) => {
 	const warnings = t.mock.method(console, "warn", () => {});
 	const { run, removed, chunks, sources } = harness(t, (path) => {
 		if (path.endsWith("/pages/1")) return page(1, "<p>Body</p>");
@@ -496,7 +497,7 @@ test("a textless PDF emits one safe warning, retains its last readable source an
 		old,
 		{ externalIdentifier: "99", knowledgeSourceId: "obsolete" },
 	]);
-	assert.deepEqual(removed, ["obsolete"]);
+	assert.deepEqual(removed, ["previous", "obsolete"]);
 	assert.deepEqual(
 		sources.map((s) => s.externalIdentifier),
 		["1", "pdf:1:13"],
@@ -509,7 +510,7 @@ test("a textless PDF emits one safe warning, retains its last readable source an
 	assert.doesNotMatch(warning, /Sensitive|token|https:|signature/);
 });
 
-test("an entirely textless import is nonfatal and cannot clear previous sources", async (t) => {
+test("an entirely textless import is nonfatal and removes only the matching old PDF", async (t) => {
 	const warnings = t.mock.method(console, "warn", () => {});
 	const { run, removed, chunks, sources } = harness(t, (path) => {
 		if (path.endsWith("/pages/1")) return page(1);
@@ -526,5 +527,5 @@ test("an entirely textless import is nonfatal and cannot clear previous sources"
 	assert.equal(warnings.mock.callCount(), 2);
 	assert.match(warnings.mock.calls[0].arguments[0], /Skipped 7 PDF/);
 	assert.equal(warnings.mock.calls[0].arguments[0].match(/pdf:1:/g).length, 5);
-	assert.deepEqual([removed, chunks, sources], [[], [], []]);
+	assert.deepEqual([removed, chunks, sources], [["previous"], [], []]);
 });

@@ -65,6 +65,9 @@ export async function pdfChunks(
 			stopAtErrors: true,
 		});
 		try {
+			withinBudget();
+			if (!Number.isSafeInteger(pdf.numPages) || pdf.numPages < 1)
+				throw new ConfluenceError("pdf_invalid", "Missing PDF pages.");
 			if (pdf.numPages > MAX_PAGES) limit("PDF exceeds the page limit.");
 			for (let n = 1; n <= pdf.numPages; n++) {
 				withinBudget();
@@ -115,6 +118,7 @@ export async function pdfChunks(
 			}
 		} finally {
 			await pdf.loadingTask.destroy();
+			withinBudget();
 		}
 	} catch (error) {
 		if (error instanceof ConfluenceError) throw error;

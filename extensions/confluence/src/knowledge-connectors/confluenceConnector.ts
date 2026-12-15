@@ -102,7 +102,7 @@ export const confluenceConnector = createKnowledgeConnector({
 			params: { required: false },
 			defaultValue: false,
 			description:
-				"Each PDF inherits the page's tags. Up to 10 MiB and 500 pages per file. PDFs without text are skipped with a warning and any previous copies are kept. No OCR. Turning this off removes PDF sources on the next complete sync.",
+				"PDFs inherit page tags. Up to 10 MiB and 500 pages each. No OCR. A replacement with no text removes the old PDF source after a successful sync. Disabling PDF import also removes PDF sources.",
 		},
 		{
 			key: "syncLabels",

@@ -60,14 +60,26 @@ function store(options = {}) {
 		async upsertKnowledgeSource(source) {
 			const key = source.externalIdentifier;
 			const old = sources.get(key);
-			if (options.rejectMarker && source.description.startsWith("[Confluence]"))
+			if (
+				key === "1" &&
+				options.rejectMarker &&
+				source.description.startsWith("[Confluence]")
+			)
 				throw new Error("private marker rejection");
 			const same =
 				old &&
 				old.contentHashOrTimestamp === source.contentHashOrTimestamp &&
 				old.chunkCount === source.chunkCount;
 			if (options.decline === key) return null;
+			const finalizing =
+				key === "1" &&
+				old?.description.startsWith("[Confluence]") &&
+				!source.description.startsWith("[Confluence]");
+			if (finalizing && options.completion === "rejected")
+				throw new Error("private completion error");
 			sources.set(key, { ...source, knowledgeSourceId: key });
+			if (finalizing && options.completion === "lost")
+				throw new Error("private completion error");
 			if (same) return null;
 			chunks.set(key, []);
 			return { knowledgeSourceId: key };
@@ -190,16 +202,48 @@ test("a declined rebuild is never accepted as unchanged and suppresses cleanup",
 	assert.deepEqual(deleted, []);
 });
 
-test("if a recovery marker also fails, keep processing and tell the operator", async () => {
+test("if the first pending write fails, keep processing and tell the operator", async () => {
 	const { run, chunks, deleted } = store({ fail: "1", rejectMarker: true });
 	await assert.rejects(run(), (err) => {
-		assert.match(
-			err.message,
-			/Recovery marker could not be saved.*manually.*Cleanup skipped.*chunk 2\/2/,
-		);
+		assert.match(err.message, /Cleanup skipped.*source write/);
 		assert.doesNotMatch(err.message, /private/);
 		return true;
 	});
+	assert.ok(!chunks.has("1"));
 	assert.equal(chunks.get("2").length, 1);
 	assert.deepEqual(deleted, []);
 });
+for (const completion of ["rejected", "lost"]) {
+	test(`reconcile ${completion} completion without duplicate chunks`, async () => {
+		const options = { completion };
+		const { run, sources, chunks, writes, deleted } = store(options);
+		sources.set("old", {
+			externalIdentifier: "old",
+			knowledgeSourceId: "old",
+			description: "old",
+		});
+		await assert.rejects(
+			run(),
+			/1 written.*1 failed.*Cleanup skipped.*completion confirmation/,
+		);
+		assert.deepEqual(deleted, []);
+		assert.equal(chunks.get("1").length, 2);
+		assert.equal(
+			sources.get("1").description.startsWith("[Confluence]"),
+			completion === "rejected",
+		);
+		const original = [...chunks.get("1")];
+		options.completion = undefined;
+		await run();
+		assert.deepEqual(deleted, ["old"]);
+		assert.deepEqual(chunks.get("1"), original);
+		assert.equal(
+			writes.filter((key) => key === "1").length,
+			completion === "lost" ? 2 : 4,
+		);
+		const count = writes.length;
+		await run();
+		assert.equal(writes.length, count);
+		assert.doesNotMatch(sources.get("1").description, /Incomplete/);
+	});
+}

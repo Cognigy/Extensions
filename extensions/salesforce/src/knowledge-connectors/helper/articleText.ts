@@ -6,7 +6,9 @@ export const COGNIGY_CHUNK_LIMIT = 2000;
 export const MAX_CHUNKS_PER_SOURCE = 1000;
 /** Longest value stored per metadata field. */
 export const MAX_METADATA_VALUE = 150;
-const MAX_SOURCE_NAME = 200;
+// Cognigy appends a suffix (e.g. "_scheduled") to the stored name and rejects names over 200
+// characters, so 200 failed for long titles on a live sync. Stay well below.
+const MAX_SOURCE_NAME = 180;
 const MAX_SOURCE_TAGS = 50;
 const SOURCE_TAG = /^[a-z0-9_-]+$/;
 

@@ -56,6 +56,12 @@ describe("htmlFieldToMarkdown", () => {
 });
 
 describe("sanitizeSourceName", () => {
+    it("keeps long names at or below 180 characters", () => {
+        const name = sanitizeSourceName(`[SF:000001076] ${"I completed my secondary studies ".repeat(20)}`);
+        assert.ok(name.length <= 180, String(name.length));
+        assert.strictEqual(name, name.trim());
+    });
+
     it("keeps letters, numbers, spaces, hyphens and brackets", () => {
         assert.strictEqual(
             sanitizeSourceName("[SF:000123] Fees & charges: what’s included? (2026) — café"),

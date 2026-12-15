@@ -4,6 +4,10 @@ import { type ListResponse, listUnique } from "./pagination";
 type Label = { id: string; name: string; prefix: string };
 export type PageLabels = ListResponse<Label>;
 
+export function validLabelName(value: string): boolean {
+	return /^[\p{L}\p{M}\p{N}_.:-]+$/u.test(value);
+}
+
 function validate(label: Label) {
 	if (
 		typeof label?.name !== "string" ||

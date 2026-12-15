@@ -46,6 +46,18 @@ For a tree or folder, **Maximum Depth** is 1–5 levels (default 5). Only pages 
 
 **Use Atlassian Cloud Gateway** is off by default. For a scoped token, enable this option. The connector looks up the Cloud ID anonymously at `/_edge/tenant_info` when given an Atlassian site. An explicit gateway Domain must match that ID. A site alias returned by Confluence must resolve to the same Cloud ID. A Space Key and gateway can also be used without entering a site URL. For direct authentication, disable the toggle and use the matching site Domain.
 
+### Filter by Confluence label
+
+Press Enter after each label. If **Include Labels** contains any entries, the page must match at least one of them. **Exclude Labels** rejects a page and its PDFs if any excluded label matches, even if another label qualifies. Leave both lists empty to use the original import path. Enter the original Confluence label names. Filtering is independent of tag synchronization and fixed Source Tags.
+
+With filters enabled, Confluence evaluates the [label conditions](https://developer.atlassian.com/cloud/confluence/cql-fields/#label) using [REST v1 content search](https://developer.atlassian.com/cloud/confluence/rest/v1/api-group-content/#api-wiki-rest-api-content-search-get). Search requires `search:confluence` (classic) or `read:content-details:confluence` (granular) in addition to the applicable resource permissions.
+
+For a space the search runs directly against the space key. For a page tree or folder the connector first reads the hierarchy down to Maximum Depth and searches batches of page IDs. Children qualify individually, even when their parent is excluded. No page content or PDFs are requested until the entire selection is available. The connector checks the current v2 page status and repeats the CQL selection for the ID after reading each page and extracting each PDF. A failed check skips that item and prevents cleanup. These checks add requests. Indexing lag and changes after the check are still possible. **Filters and tags do not enforce access permissions.**
+
+Changing filters can remove previously imported sources on a successful nonempty sync. If the selection is incomplete the import stops before any writes. If a filter returns zero pages and existing sources are present, the connector reports an error and retains those sources. Previously imported content may remain searchable. Use permissions to control access.
+
+For example, enter `guide` and `policy` in Include Labels and `draft` in Exclude Labels. A policy page marked as a draft is excluded. A page with neither inclusion label is also excluded. The connector does not offer a separate condition for unlabeled pages.
+
 ### Text and tags
 
 The connector converts storage markup to Markdown using [Turndown](https://www.npmjs.com/package/turndown). It handles formatted text, tables, lists, panels, expandable sections, tasks and image captions. H1 and H2 start sections. The page title and heading hierarchy count toward the 2,000-character chunk limit. Long sections split at paragraph, line, word and then character boundaries. A source may contain at most 1,000 chunks. See [Cognigy Knowledge Chunks](https://docs.cognigy.com/ai/agents/develop/knowledge-ai/knowledge-chunk/knowledge-chunk).

@@ -7,6 +7,7 @@ import {
 	MAX_SOURCE_CHUNKS,
 	SourceChunkLimitError,
 } from "./helper/chunkLimits";
+import { type Selection, searchWithLabels } from "./helper/labelSelection";
 import { pdfChunks, pdfSource } from "./helper/pdf";
 import { INCOMPLETE, markIncomplete, planSource } from "./helper/recovery";
 import {
@@ -19,6 +20,8 @@ import {
 
 interface SyncOptions {
 	client: Client;
+	selection?: Selection;
+	spaceKey?: string;
 	pages: Page[];
 	site?: string;
 	syncLabels: boolean;
@@ -30,6 +33,8 @@ interface SyncOptions {
 
 export async function syncPages({
 	client,
+	selection,
+	spaceKey,
 	pages,
 	site,
 	syncLabels,
@@ -156,6 +161,19 @@ export async function syncPages({
 		}
 	}
 
+	// Re-apply the same CQL in Confluence after reading content. This only
+	// checks membership of the returned IDs, never the labels in the client.
+	async function verifySelection(page: Page) {
+		if (!selection) return;
+		const matches = await searchWithLabels(client, selection, {
+			ids: [page.id],
+			spaceKey,
+			spaceId: page.spaceId,
+		});
+		if (matches.length !== 1 || matches[0].id !== page.id)
+			malformed("The Confluence selection changed during synchronization.");
+	}
+
 	// Validate the full inventory before this function. Bound parallel reads and
 	// process writes and PDF documents one at a time to limit peak memory.
 	const batchSize = 3;
@@ -190,6 +208,8 @@ export async function syncPages({
 			try {
 				stage = "read/parse";
 				const chunks = await getPageChunks(page, read.value);
+				stage = "selection recheck";
+				await verifySelection(page);
 				if (chunks.length) {
 					await write(page.id, page.title, chunks, tags, target, counts);
 				} else if (previous.has(page.id)) {
@@ -199,6 +219,7 @@ export async function syncPages({
 			} catch (error) {
 				counts.failed++;
 				recordError(target, stage, error);
+				if (stage === "selection recheck") continue;
 			}
 
 			// A page consisting solely of view-file macros has no text of its own.
@@ -218,6 +239,8 @@ export async function syncPages({
 						const bytes = await downloadPdf(client, page.id, file);
 						fileStage = "text extraction";
 						const chunks = await pdfChunks(bytes, page, file, read.value.url);
+						fileStage = "selection recheck";
+						await verifySelection(page);
 						await write(
 							externalIdentifier,
 							name,
@@ -230,7 +253,13 @@ export async function syncPages({
 						if (asError(error).category === "pdf_no_text") {
 							// Only a fully parsed file proves that its former text is obsolete.
 							// Defer removal until all other work has succeeded.
-							textless.add(externalIdentifier);
+							try {
+								await verifySelection(page);
+								textless.add(externalIdentifier);
+							} catch (checkError) {
+								pdfs.failed++;
+								recordError(fileTarget, "selection recheck", checkError);
+							}
 							continue;
 						}
 						pdfs.failed++;

@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { MAX_SOURCE_CHUNKS } from "./chunkLimits";
 import { ConfluenceDataParser } from "./confluenceParser";
+import { type Selection, searchWithLabels } from "./labelSelection";
 import { cloudSite } from "./space";
 import { splitSection } from "./split";
 
@@ -33,6 +34,7 @@ export async function getPages(
 	url: URL,
 	descendants: boolean,
 	depth = MAX_DEPTH,
+	selection?: Selection,
 ): Promise<Page[]> {
 	if (!Number.isInteger(depth) || depth < 1 || depth > MAX_DEPTH)
 		invalid("Maximum Depth must be an integer from 1 to 5.");
@@ -45,7 +47,7 @@ export async function getPages(
 	const id = match[2];
 	const path = `/wiki/api/v2/${isPage ? "pages" : "folders"}/${id}`;
 	const pages = new Map<string, Page>();
-	if (isPage) {
+	if (isPage && !selection) {
 		const { data } = await client.get<ConfluenceGetPageResponse>(path);
 		if (data?.id !== id || typeof data.title !== "string" || !data.title.trim())
 			malformed("Missing or mismatched parent page metadata.");
@@ -75,6 +77,11 @@ export async function getPages(
 			if (item.type === "page" && !pages.has(item.id))
 				pages.set(item.id, { id: item.id, title: item.title });
 		}
+	}
+	if (selection) {
+		const ids = [...pages.keys()];
+		if (isPage) ids.unshift(id);
+		return searchWithLabels(client, selection, { ids });
 	}
 	return [...pages.values()];
 }

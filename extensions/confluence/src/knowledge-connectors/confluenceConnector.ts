@@ -3,10 +3,12 @@ import {
 	type Connection,
 	discoverGateway,
 	invalid,
+	malformed,
 	normalizeDomain,
 	parseHttps,
 } from "../client";
 import { KnowledgeClient } from "./helper/knowledgeClient";
+import { labelSelection } from "./helper/labelSelection";
 import { getSpacePages } from "./helper/space";
 import { getPages } from "./helper/utils";
 import { syncPages } from "./sync";
@@ -96,6 +98,24 @@ export const confluenceConnector = createKnowledgeConnector({
 				"Read 1 to 5 levels below the page or folder. Ignored for Space Key. Reducing the depth can remove previously imported sources on a successful sync.",
 		},
 		{
+			key: "includeLabels",
+			label: "Include Labels",
+			type: "chipInput",
+			params: { required: false },
+			defaultValue: [],
+			description:
+				"Optional. Enter one Confluence label at a time and press Enter. Match any listed label. Leave empty for no inclusion rule. Changing filters can remove sources and PDFs after a successful sync.",
+		},
+		{
+			key: "excludeLabels",
+			label: "Exclude Labels",
+			type: "chipInput",
+			params: { required: false },
+			defaultValue: [],
+			description:
+				"Optional. Press Enter after each label. Any excluded label blocks the page and its PDFs, even if another label matches Include Labels. Existing sources may be removed after a successful sync.",
+		},
+		{
 			key: "includePdfs",
 			label: "Include PDF Attachments",
 			type: "toggle",
@@ -125,6 +145,10 @@ export const confluenceConnector = createKnowledgeConnector({
 	function: async ({ config, api, sources: currentSources }) => {
 		const { connection, confluenceUrl, descendants, sourceTags } = config;
 		const credentials = connection as Connection;
+		const selection = labelSelection(
+			config.includeLabels,
+			config.excludeLabels,
+		);
 		const key = config.spaceKey?.trim() ?? "";
 		const rawUrl = confluenceUrl?.trim() ?? "";
 		const gateway = config.useCloudGateway === true;
@@ -162,10 +186,21 @@ export const confluenceConnector = createKnowledgeConnector({
 				? 5
 				: Number(config.maxDepth);
 		const pages = key
-			? await getSpacePages(client, key)
-			: await getPages(client, url, descendants, depth);
+			? await getSpacePages(client, key, selection)
+			: await getPages(client, url, descendants, depth, selection);
+		if (selection && !pages.length) {
+			const message = "No visible pages matched the Confluence label filters.";
+			if (currentSources.length)
+				malformed(
+					`${message} Previous sources were retained. Check filters and access.`,
+				);
+			console.warn(message);
+			return;
+		}
 		await syncPages({
 			client,
+			selection,
+			spaceKey: key || undefined,
 			pages,
 			site,
 			api,

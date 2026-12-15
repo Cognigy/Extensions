@@ -114,6 +114,8 @@ describe("confluenceConnector", () => {
 				useCloudGateway: false,
 				maxDepth: 5,
 				syncLabels: false,
+				includeLabels: [],
+				excludeLabels: [],
 				spaceKey: "",
 				includePdfs: false,
 				connection: {
@@ -253,6 +255,8 @@ describe("confluenceConnector", () => {
 				useCloudGateway: false,
 				maxDepth: 5,
 				syncLabels: false,
+				includeLabels: [],
+				excludeLabels: [],
 				spaceKey: "",
 				includePdfs: false,
 				connection: {
@@ -346,6 +350,8 @@ describe("confluenceConnector", () => {
 				useCloudGateway: false,
 				maxDepth: 5,
 				syncLabels: false,
+				includeLabels: [],
+				excludeLabels: [],
 				spaceKey: "",
 				includePdfs: false,
 				connection: {
@@ -403,6 +409,8 @@ describe("confluenceConnector", () => {
 				useCloudGateway: false,
 				maxDepth: 5,
 				syncLabels: false,
+				includeLabels: [],
+				excludeLabels: [],
 				spaceKey: "",
 				includePdfs: false,
 				connection: {
@@ -461,6 +469,8 @@ describe("confluenceConnector", () => {
 				useCloudGateway: false,
 				maxDepth: 5,
 				syncLabels: false,
+				includeLabels: [],
+				excludeLabels: [],
 				spaceKey: "",
 				includePdfs: false,
 				connection: {

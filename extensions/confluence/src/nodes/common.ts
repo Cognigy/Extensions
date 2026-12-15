@@ -11,6 +11,7 @@ import {
 	invalid,
 	requestState,
 } from "../client";
+import { validLabelName } from "../labels";
 import type { Links } from "../pagination";
 
 type Field = NonNullable<INodeDescriptor["fields"]>[number];
@@ -247,10 +248,7 @@ function parseLabels(labels: string | undefined): string[] {
 				.filter(Boolean),
 		),
 	);
-	if (
-		!values.length ||
-		values.some((label) => !/^[\p{L}\p{M}\p{N}_.:-]+$/u.test(label))
-	)
+	if (!values.length || values.some((label) => !validLabelName(label)))
 		invalid(
 			"Use comma-separated labels containing letters, digits, underscores, dots, colons or hyphens.",
 		);

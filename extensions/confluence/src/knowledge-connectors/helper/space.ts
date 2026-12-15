@@ -1,5 +1,6 @@
 import { type Client, invalid, malformed } from "../../client";
 import { type Links, listUnique } from "../../pagination";
+import { type Selection, searchWithLabels } from "./labelSelection";
 
 interface Space {
 	id: string;
@@ -32,6 +33,7 @@ export function cloudSite(
 export async function getSpacePages(
 	client: Client,
 	spaceKey: string,
+	selection?: Selection,
 ): Promise<{ id: string; title: string; spaceId: string; site?: string }[]> {
 	const key = typeof spaceKey === "string" ? spaceKey.trim() : "";
 	// Allow imported keys and personal spaces prefixed with a tilde.
@@ -64,6 +66,16 @@ export async function getSpacePages(
 
 	const { item: space, links } = spaces.rows[0];
 	const spaceId = space.id;
+	let site = cloudSite(links?.base, space._links?.base, space._links?.webui);
+	if (selection) {
+		const matches = await searchWithLabels(client, selection, {
+			spaceKey: key,
+			spaceId,
+		});
+		return matches.map(({ id, title }) =>
+			site ? { id, title, spaceId, site } : { id, title, spaceId },
+		);
+	}
 	// Confluence includes archived pages by default. Keep the current filter
 	// across every cursor and finish validating the inventory before returning.
 	const pages = await listUnique<SpacePage>(
@@ -93,7 +105,6 @@ export async function getSpacePages(
 			"No current pages visible in this space. Check page permissions.",
 		);
 
-	let site = cloudSite(links?.base, space._links?.base, space._links?.webui);
 	for (const row of pages.rows) {
 		if (site) break;
 		site = cloudSite(

@@ -128,7 +128,7 @@ export function recordTypeCondition(configured: string, infos: IRecordTypeInfo[]
         ?? usable.find((r) => r.name?.toLowerCase() === value.toLowerCase());
     if (!match || !/^[A-Za-z0-9]{15,18}$/.test(match.recordTypeId as string)) {
         const list = usable.map((r) => `${r.name} (${r.developerName})`).join(", ") || "none";
-        throw new Error(`Article Record Type "${value}" was not found on ${objectName}. Record types the Connected App user can see: ${list}. Choose "All record types" to import everything.`);
+        throw new Error(`Article Record Type "${value}" was not found on ${objectName}. Record types the Connected App user can see: ${list}. Type all to import every record type.`);
     }
     return `RecordTypeId = '${match.recordTypeId}'`;
 }

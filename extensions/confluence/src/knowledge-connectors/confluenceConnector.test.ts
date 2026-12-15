@@ -87,9 +87,13 @@ describe("confluenceConnector", () => {
 		mock.method(
 			global,
 			"fetch",
-			async () => ({
+			async (raw: string) => ({
 				ok: true,
-				json: async () => response,
+				json: async () => ({
+					status: "current",
+					id: new URL(raw).pathname.split("/").pop(),
+					...response,
+				}),
 			}),
 			{ times: 1 },
 		);

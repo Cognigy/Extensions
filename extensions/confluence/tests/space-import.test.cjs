@@ -179,7 +179,7 @@ for (const [name, response, error] of [
 	],
 ]) {
 	test(`space inventory rejects ${name}`, async (t) => {
-		const { read } = inventory(t, [lookup, response]);
+		const { read } = inventory(t, [lookup, response, response]);
 		await assert.rejects(read("HR"), error);
 	});
 }

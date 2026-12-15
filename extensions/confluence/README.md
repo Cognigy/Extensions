@@ -44,7 +44,7 @@ Create a Confluence Knowledge Connector in a Knowledge Store. Start with one vis
 
 For a tree or folder, **Maximum Depth** is 1–5 levels (default 5). Only pages become sources. For a space, depth and the descendants toggle have no effect. Use one key per connector. Do not combine a key with a page or folder URL. With a configured Domain, the space URL can be blank if the original site is known or provided by Confluence in the response links. Supply the site URL to ensure usable citations.
 
-**Use Atlassian Cloud Gateway** is off by default. For a scoped token, enable this option. An explicit gateway Domain takes precedence. Otherwise the connector looks up the Cloud ID anonymously on the original Atlassian Cloud site. For direct authentication, disable the toggle and use the matching site Domain.
+**Use Atlassian Cloud Gateway** is off by default. For a scoped token, enable this option. The connector looks up the Cloud ID anonymously at `/_edge/tenant_info` when given an Atlassian site. An explicit gateway Domain must match that ID. A site alias returned by Confluence must resolve to the same Cloud ID. A Space Key and gateway can also be used without entering a site URL. For direct authentication, disable the toggle and use the matching site Domain.
 
 ### Text and tags
 
@@ -62,7 +62,7 @@ The connector uses [unpdf](https://www.npmjs.com/package/unpdf) to extract embed
 
 The connector validates the page list, reads up to three pages at a time and writes sources sequentially. A content hash covers source name, configured tags, text and chunk metadata. [Cognigy upserts](https://docs.cognigy.com/ai/for-developers/knowledge-connector/upsertKnowledgeSource) can refresh labels without rewriting unchanged chunks.
 
-Invalid selection or incomplete page inventory stops the import before writing. A failed page, file or chunk write is reported at the end so other items can still be imported. The run reports counts and up to eight failed targets. A newly empty page is skipped. A previously indexed page that unexpectedly becomes empty counts as a failure. Resolve the cause and resynchronize. Confirm indexing in the store.
+An invalid selection or incomplete inventory stops the import before writing. If the last batch is full and the API supplies no explicit end or total, the connector confirms the inventory once using a different batch size and compares all IDs. Each page must still have its expected ID and current status when read. A failed page, file or chunk write is reported at the end so other items can still be imported. The run reports counts and up to eight failed targets. A newly empty page is skipped. A previously indexed page that unexpectedly becomes empty counts as a failure. Resolve the cause and resynchronize. Confirm indexing in the store.
 
 After a rejected chunk write the connector makes one best-effort metadata upsert with the same identifier, count and digest to mark the source description as incomplete. It never blindly retries the rejected chunk. The next sync rebuilds a marked source or one with a different chunk count from the beginning. A recovery digest forces replacement even when Cognigy retained the expected count and the original hash. The digest stays stable on later runs so unchanged chunks are skipped. A declined rebuild still counts as a failure and prevents cleanup.
 

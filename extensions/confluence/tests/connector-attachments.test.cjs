@@ -49,6 +49,10 @@ function harness(t, handler, settings = {}) {
 		removed = [];
 	t.mock.method(globalThis, "fetch", async (u, opts) => {
 		const url = new URL(u);
+		if (url.pathname === "/_edge/tenant_info")
+			return Response.json({
+				cloudId: new URL(base).pathname.split("/").pop(),
+			});
 		calls.push({
 			url,
 			auth: new Headers(opts.headers).get("authorization"),

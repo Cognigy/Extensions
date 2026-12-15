@@ -83,6 +83,18 @@ export async function listUnique<T extends { id: string }>(
 	validate: (item: T) => void,
 	include?: (item: T) => boolean,
 ): Promise<Listing<T>> {
+	return readInventory(client, path, params, options, validate, include);
+}
+
+async function readInventory<T extends { id: string }>(
+	client: Client,
+	path: string,
+	params: URLSearchParams,
+	options: ListingOptions,
+	validate: (item: T) => void,
+	include?: (item: T) => boolean,
+	confirmation?: { expected: Set<string>; originalLimit: number },
+): Promise<Listing<T>> {
 	const query = new URLSearchParams(params);
 	if (options.cursor) query.set("cursor", options.cursor);
 	const seenCursors = new Set<string>();
@@ -112,6 +124,17 @@ export async function listUnique<T extends { id: string }>(
 			(!Number.isSafeInteger(data.limit) || data.limit < 1)
 		)
 			incomplete("Invalid batch limit.");
+		if (
+			options.complete &&
+			((data.total != null &&
+				data.totalSize != null &&
+				data.total !== data.totalSize) ||
+				(data.hasMore != null && typeof data.hasMore !== "boolean") ||
+				(data.meta?.hasMore != null &&
+					typeof data.meta.hasMore !== "boolean") ||
+				(data.limit != null && data.limit < data.results.length))
+		)
+			incomplete("Conflicting listing metadata.");
 		const declared = data.totalSize ?? data.total;
 		if (declared != null) {
 			if (
@@ -124,6 +147,12 @@ export async function listUnique<T extends { id: string }>(
 		}
 
 		const next = linkNext(data, link);
+		if (
+			options.complete &&
+			next &&
+			(data.hasMore === false || data.meta?.hasMore === false)
+		)
+			incomplete("Conflicting continuation information.");
 		for (const item of data.results) {
 			if (!validId(item?.id))
 				malformed("Missing or invalid Confluence item ID.");
@@ -152,6 +181,12 @@ export async function listUnique<T extends { id: string }>(
 				incomplete("Missing continuation.");
 			if (options.complete) {
 				const limit = data.limit ?? Number(query.get("limit"));
+				if (
+					confirmation &&
+					(seenIds.size !== confirmation.expected.size ||
+						[...seenIds].some((id) => !confirmation.expected.has(id)))
+				)
+					incomplete("Results changed while confirming the last batch.");
 				if (total !== undefined && total !== seenIds.size)
 					incomplete("Unexpected number of items.");
 				if (
@@ -160,8 +195,31 @@ export async function listUnique<T extends { id: string }>(
 					data.meta?.hasMore !== false &&
 					limit > 0 &&
 					data.results.length >= limit
-				)
-					incomplete("Full last batch without confirmation of completion.");
+				) {
+					// A full final batch may legitimately omit the next link. Confirm
+					// the entire inventory once with another page size before cleanup.
+					if (confirmation) {
+						if (
+							confirmation.originalLimit === limit ||
+							data.results.length > limit
+						)
+							incomplete(
+								"Unable to confirm the final batch at another page size.",
+							);
+					} else {
+						const check = new URLSearchParams(params);
+						check.set("limit", String(limit > 1 ? limit - 1 : 2));
+						return readInventory(
+							client,
+							path,
+							check,
+							options,
+							validate,
+							include,
+							{ expected: seenIds, originalLimit: limit },
+						);
+					}
+				}
 			}
 			return { rows, hasMore: false };
 		}

@@ -11,6 +11,7 @@ const detail = (
 	body = "<p>Example</p>",
 ) => ({
 	...page(id),
+	status: "current",
 	body: { storage: { value: body } },
 	_links: { webui: path },
 });
@@ -52,6 +53,10 @@ function scenario(t, options = {}) {
 	const run = (fetch, saved = [previous(88)], changes = {}) => {
 		t.mock.method(globalThis, "fetch", async (u, opts) => {
 			const url = new URL(u);
+			if (url.pathname === "/_edge/tenant_info")
+				return Response.json({
+					cloudId: new URL(gateway).pathname.split("/").pop(),
+				});
 			urls.push(url);
 			if (
 				!url.href.startsWith(`${gateway}/wiki/`) ||

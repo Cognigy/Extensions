@@ -94,18 +94,12 @@ export async function readPage(
 	const web = data?._links?.webui;
 	// Recheck space inventory after the listing, before any text or attachment writes.
 	if (
-		page.spaceId &&
-		(data?.spaceId !== page.spaceId ||
-			data.id !== page.id ||
-			data.status !== "current")
+		data?.status !== "current" ||
+		data.id !== page.id ||
+		(page.spaceId && data.spaceId !== page.spaceId)
 	)
-		malformed("Page changed space or status during import.");
-	if (
-		(data?.id != null && data.id !== page.id) ||
-		typeof xhtml !== "string" ||
-		typeof web !== "string" ||
-		!web.trim()
-	)
+		malformed("Page ID, space or current status changed during import.");
+	if (typeof xhtml !== "string" || typeof web !== "string" || !web.trim())
 		malformed(`Invalid page content or link for page ${page.id}.`);
 	// A gateway is for API calls, never for end-user citations.
 	const origin = site ?? page.site ?? cloudSite(data._links.base, web);

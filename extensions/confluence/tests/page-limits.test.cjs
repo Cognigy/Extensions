@@ -71,8 +71,14 @@ async function run(options) {
 	});
 	assert.equal(c[0].htmlBody, "🌷🌷");
 	const urls = [];
-	global.fetch = async (u) => {
+	global.fetch = async (u, init) => {
 		urls.push(u);
+		if (u === `${site}/_edge/tenant_info`) {
+			assert.equal(init.headers, undefined);
+			return Response.json({
+				cloudId: new URL(gateway).pathname.split("/").pop(),
+			});
+		}
 		return Response.json(
 			{
 				errors: [
@@ -100,7 +106,10 @@ async function run(options) {
 			return true;
 		},
 	);
-	assert.deepEqual(urls, [`${gateway}/wiki/api/v2/pages/123`]);
+	assert.deepEqual(urls, [
+		`${site}/_edge/tenant_info`,
+		`${gateway}/wiki/api/v2/pages/123`,
+	]);
 	console.log("Get All Pages and gateway checks passed");
 })().catch((e) => {
 	console.error(e);

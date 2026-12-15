@@ -35,6 +35,7 @@ function store(options = {}) {
 			return {
 				data: {
 					id,
+					status: "current",
 					_links: { webui: `/pages/${id}` },
 					labels: {
 						results: [{ name: label, prefix: "global", id: "5" }],

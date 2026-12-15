@@ -47,6 +47,8 @@ test("Cloud discovery once, pagination, authenticated requests and source links"
 			});
 		if (url.includes("body-format"))
 			return Response.json({
+				id: new URL(url).pathname.split("/").pop(),
+				status: "current",
 				body: { storage: { value: "<h1>Title</h1><p>Sample</p>" } },
 				_links: {
 					webui: `/spaces/X/pages/${url.split("/").pop()?.split("?")[0]}`,

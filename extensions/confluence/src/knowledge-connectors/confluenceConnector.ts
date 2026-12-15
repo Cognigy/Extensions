@@ -1,12 +1,12 @@
 import { createKnowledgeConnector } from "@cognigy/extension-tools";
 import {
-	Client,
 	type Connection,
 	discoverGateway,
 	invalid,
 	normalizeDomain,
 	parseHttps,
 } from "../client";
+import { KnowledgeClient } from "./helper/knowledgeClient";
 import { getSpacePages } from "./helper/space";
 import { getPages } from "./helper/utils";
 import { syncPages } from "./sync";
@@ -28,10 +28,14 @@ async function resolveBase(
 	}
 	if (!cloud)
 		invalid("Use the original https://<site>.atlassian.net Confluence URL.");
-	if (isGateway) return base;
-	if (base && new URL(base).origin !== site.origin)
+	if (base && !isGateway && new URL(base).origin !== site.origin)
 		invalid("The configured site and Confluence URL must match.");
-	return discoverGateway(site);
+	const discovered = await discoverGateway(site);
+	if (isGateway && discovered.toLowerCase() !== base.toLowerCase())
+		invalid(
+			"The configured Cloud ID does not match the Confluence site. Check Domain and Confluence URL.",
+		);
+	return isGateway ? base : discovered;
 }
 export const confluenceConnector = createKnowledgeConnector({
 	type: "confluenceConnector",
@@ -71,7 +75,7 @@ export const confluenceConnector = createKnowledgeConnector({
 			params: { required: false },
 			defaultValue: false,
 			description:
-				"Use the gateway from Domain or discover the Cloud ID automatically. Leave off for direct site authentication.",
+				"Discover the Cloud ID or verify the configured gateway against the site. Leave off for direct site authentication.",
 		},
 		{
 			key: "descendants",
@@ -152,7 +156,7 @@ export const confluenceConnector = createKnowledgeConnector({
 			}
 		}
 
-		const client = new Client({ ...credentials, domain });
+		const client = new KnowledgeClient({ ...credentials, domain }, site);
 		const depth =
 			config.maxDepth == null || String(config.maxDepth).trim() === ""
 				? 5
@@ -160,8 +164,6 @@ export const confluenceConnector = createKnowledgeConnector({
 		const pages = key
 			? await getSpacePages(client, key)
 			: await getPages(client, url, descendants, depth);
-		if (key && site && pages[0]?.site && pages[0].site !== site)
-			invalid("Space and Confluence URL refer to different sites.");
 		await syncPages({
 			client,
 			pages,

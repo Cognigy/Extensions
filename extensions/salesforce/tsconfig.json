@@ -15,7 +15,8 @@
     "node_modules",
     "old",
     "build",
-    "./vscode"
+    "./vscode",
+    "src/**/*.test.ts"
   ],
   "include": [
     "../../common/cognigy.d.ts",

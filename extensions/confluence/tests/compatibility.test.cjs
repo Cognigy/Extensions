@@ -49,7 +49,7 @@ test("the 6.0 extension, connection, connector and flow identifiers are stable",
 	}
 });
 
-test("saved Search returns the full storage response in Input with no new result limit", async (t) => {
+test("saved Search keeps the original batch and HTML, with a separate continuation cursor", async (t) => {
 	const response = {
 		results: Array.from({ length: 7 }, (_, index) => page(index + 1)),
 		_links: { next: "?cursor=next" },
@@ -70,7 +70,12 @@ test("saved Search returns the full storage response in Input with no new result
 		},
 		cognigy: { api: { addToInput: (...args) => writes.push(args) } },
 	});
-	assert.deepEqual(writes, [["saved.results", response]]);
+	assert.deepEqual(writes, [
+		[
+			"saved.results",
+			{ ...response, _links: { next: "" }, nextCursor: "next" },
+		],
+	]);
 	assert.equal(requests.length, 1);
 	assert.equal(requests[0].pathname, "/wiki/rest/api/content/search");
 	assert.equal(

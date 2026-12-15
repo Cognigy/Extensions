@@ -21,7 +21,37 @@ type SearchItem = Page & {
 	body?: { plainText?: { value: string }; markdown?: { value: string } };
 	contentTruncated?: boolean;
 };
-type SearchResponse = ListResponse<SearchItem> & { truncated?: boolean };
+type SearchResponse = ListResponse<SearchItem> & {
+	truncated?: boolean;
+	nextCursor?: string;
+};
+
+// Provider metadata may echo the CQL in self, next and nested resource links.
+// Never modify text stored in a page's body.
+function scrubLinks(value: unknown, isLink = false): void {
+	if (!value || typeof value !== "object") return;
+	for (const [key, child] of Object.entries(value)) {
+		const links = isLink || key === "_links" || key === "_expandable";
+		if (!isLink && /^(?:cql|cqlQuery|query)$/i.test(key)) {
+			delete (value as Record<string, unknown>)[key];
+		} else if (links && typeof child === "string")
+			(value as Record<string, unknown>)[key] = child.split(/[?#]/, 1)[0];
+		else scrubLinks(child, links);
+	}
+}
+
+function cursorFrom(next?: string) {
+	if (!next) return;
+	let url: URL;
+	try {
+		url = new URL(next, "https://api.atlassian.com/");
+	} catch {
+		malformed("Invalid search continuation.");
+	}
+	const cursor = url.searchParams.get("cursor");
+	if (cursor && cursor.length <= 8192) return cursor;
+}
+
 function boundResponse(
 	raw: SearchResponse,
 	limit: number,
@@ -37,8 +67,8 @@ function boundResponse(
 		const { value, truncated: shortened } = pageContent(page, content);
 		if (content.format === "html") {
 			// Preserve the original storage object and its provider metadata.
-			if (value === undefined) continue;
-			page.body.storage.value = value;
+			if (value === undefined) delete page.body;
+			else page.body.storage.value = value;
 		} else if (value !== undefined) {
 			page.body = { [content.format]: { value } };
 		} else {
@@ -56,7 +86,12 @@ function boundResponse(
 		...(truncated ? { truncated: true } : {}),
 	};
 	if (fits(response)) return response;
-	const compact: SearchResponse = { results: [], size: 0, truncated: true };
+	const compact: SearchResponse = {
+		results: [],
+		size: 0,
+		truncated: true,
+		...(raw.nextCursor && { nextCursor: raw.nextCursor }),
+	};
 	for (const page of results) {
 		const item: SearchItem = {
 			id: page.id,
@@ -100,6 +135,14 @@ export const searchNode = flowNode({
 			params: { required: true },
 		},
 		spaceField(false),
+		{
+			key: "cursor",
+			label: "Cursor",
+			type: "cognigyText",
+			description:
+				"Optional. Use nextCursor from the previous result with the same query and filters.",
+			params: { required: false },
+		},
 		...filterFields("id"),
 		limitField(),
 		...contentFields(true),
@@ -114,6 +157,12 @@ export const searchNode = flowNode({
 		const cql = pageCql(keys, config, config.query);
 		const params = new URLSearchParams({ cql });
 		if (limit != null) params.set("limit", String(limit));
+		if (
+			config.cursor != null &&
+			(typeof config.cursor !== "string" || config.cursor.length > 8192)
+		)
+			invalid("Invalid search cursor.");
+		if (config.cursor?.trim()) params.set("cursor", config.cursor.trim());
 		if (content) params.set("expand", "body.storage");
 		const { data, link } = await client.get<SearchResponse>(
 			"/wiki/rest/api/content/search",
@@ -121,13 +170,19 @@ export const searchNode = flowNode({
 		);
 		if (!Array.isArray(data?.results))
 			malformed("Expected a Confluence search results array.");
-		// Preserve the full legacy provider envelope whenever it fits.
-		const result =
-			limit == null && fits(data)
-				? data
-				: boundResponse(data, limit ?? data.results.length, content);
+		const next = linkNext(data, link);
+		const cursor = cursorFrom(next);
+		delete data.nextCursor;
+		scrubLinks(data);
+		if (cursor) data.nextCursor = cursor;
+		const result = boundResponse(data, limit ?? data.results.length, content);
+		// Saved listings retain the provider's original envelope, including an
+		// omitted size. Never return the unsanitized provider metadata.
+		if (limit == null && data.size == null && !result.truncated)
+			delete result.size;
+		if (result.results.length < data.results.length) delete result.nextCursor;
 		report.hasMore =
-			!!linkNext(data, link) ||
+			!!next ||
 			data.hasMore === true ||
 			data.meta?.hasMore === true ||
 			(data.totalSize ?? data.total ?? 0) > result.results.length ||

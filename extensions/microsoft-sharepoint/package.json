@@ -18,7 +18,7 @@
   "dependencies": {
     "@cognigy/extension-tools": "^0.13.0",
     "tslint": "^6.1.2",
-    "node-sp-auth": "^2.5.7",
+    "node-sp-auth": "^3.0.0",
     "request": "^2.88.0",
     "request-promise": "^4.2.4"
   },

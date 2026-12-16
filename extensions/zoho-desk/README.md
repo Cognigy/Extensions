@@ -138,7 +138,9 @@ To import articles from all categories, leave the root name, category path and b
 
 The connector checks the [Cognigy Knowledge Chunk limits](https://docs.cognigy.com/ai/agents/develop/knowledge-ai/knowledge-chunk/knowledge-chunk#limitations) before updating each source. An article can produce up to 1000 chunks. Each chunk can have up to 20 metadata fields including its index, with up to 1000 characters per value. Shorten oversized articles or use a larger chunk size within the supported range. Correct excessive metadata at the source.
 
-If existing sources appear to be missing, the connector checks the selected scope and article listing again before deleting anything. This adds read requests only when cleanup is needed. A conflicting, incomplete or failed check prevents cleanup. Retry the sync when the source has stabilized.
+If existing sources appear to be missing, the connector checks the selected scope and article listing again before deleting stale sources. This adds read requests only when cleanup is needed. A conflicting, incomplete or failed check prevents cleanup. Retry the sync when the source has stabilized.
+
+Run one sync at a time for each store. If a chunk fails, the connector tries to remove only the new or temporary source for that article and stops the sync. Once that source is removed, an unchanged retry can rebuild the article. If removal fails, inspect the affected source in the store and remove any incomplete copy before retrying. Keep the last complete version.
 
 **Access control**. A permission filter selects content. It cannot grant or enforce end-user access in Cognigy. Check category restrictions in Zoho, including groups and IP rules. Use a separate, access-controlled store and authenticated retrieval flow per restricted audience. Keep restricted categories out of a public store. Rejecting a conflicting audience among visible sources is an additional check. The connector cannot inspect the whole store's authorization policy.
 

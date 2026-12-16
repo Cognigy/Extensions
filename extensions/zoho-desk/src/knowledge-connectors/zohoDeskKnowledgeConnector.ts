@@ -483,7 +483,7 @@ export const resolveArticleScope = async (
 		throw new Error("Invalid Zoho Desk category identifier.");
 	}
 
-	if (!rootCategoryIdValue && !rootCategoryName && categoryPath) {
+	if (!rootCategoryIdValue && !rootCategoryName && !categoryId && categoryPath) {
 		throw new Error("Root Category Name or Root Category ID is required when Category Path is set.");
 	}
 
@@ -938,7 +938,7 @@ export const zohoDeskKnowledgeConnector = createKnowledgeConnector({
 			listArticlesForCategories(connection, selection.categoryIds, maxArticles, permission, selection.categoryParents);
 		const result = await list(scope);
 		const seenExternalIdentifiers = new Set<string>();
-		const sourceOwners = new Map(sources.map(source => [source.knowledgeSourceId, source.externalIdentifier]));
+		const knownSourceIds = new Set(sources.map(source => source.knowledgeSourceId));
 
 		for (const candidate of result.articles) {
 			const detail = await getArticleDetail(connection, candidate);
@@ -974,20 +974,29 @@ export const zohoDeskKnowledgeConnector = createKnowledgeConnector({
 			if (typeof source?.knowledgeSourceId !== "string" || !source.knowledgeSourceId.trim()) {
 				throw new Error(`Missing Cognigy source ID after upserting Zoho Desk article ${article.id}.`);
 			}
-			if (sourceOwners.has(source.knowledgeSourceId) && sourceOwners.get(source.knowledgeSourceId) !== externalIdentifier) {
-				throw new Error("Cognigy returned a knowledge source ID assigned to another article.");
+			// Updates target a temporary source. Never write to or roll back an existing source.
+			const { knowledgeSourceId } = source;
+			if (knownSourceIds.has(knowledgeSourceId)) {
+				throw new Error("Cognigy returned an existing knowledge source ID for ingestion.");
 			}
-			sourceOwners.set(source.knowledgeSourceId, externalIdentifier);
+			knownSourceIds.add(knowledgeSourceId);
 
 			for (let index = 0; index < chunks.length; index += 1) {
 				try {
 					await api.createKnowledgeChunk({
-						knowledgeSourceId: source.knowledgeSourceId,
+						knowledgeSourceId,
 						text: chunks[index],
 						data: { ...metadata, chunkIndex: index }
 					});
 				} catch {
-					throw new Error(`Failed to create Zoho Desk article ${article.id} chunk ${index + 1}/${chunks.length}.`);
+					const message = `Failed to create Zoho Desk article ${article.id} chunk ${index + 1}/${chunks.length}.`;
+					// A partial source can retain the final hash and block an unchanged retry.
+					try {
+						await api.deleteKnowledgeSource({ knowledgeSourceId });
+					} catch {
+						throw new Error(`${message} Could not remove the incomplete source. Inspect it before retrying.`);
+					}
+					throw new Error(message);
 				}
 			}
 		}

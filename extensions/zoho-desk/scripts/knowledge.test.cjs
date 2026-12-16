@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const axios = require("axios");
 const {
-	buildArticleSourcePrefix, zohoDeskKnowledgeConnector: connector
+	buildArticleSourcePrefix, resolveArticleScope, zohoDeskKnowledgeConnector: connector
 } = require("../build/knowledge-connectors/zohoDeskKnowledgeConnector.js");
 
 const tenant = { dataCenter: "eu", orgId: "123456789" };
@@ -23,7 +23,7 @@ let connectionSequence = 0;
 async function sync({
 	config = {}, connection = {}, sources = [], categories = tree, roots = () => [tree],
 	list = () => ({ data: [row] }), detail = () => article, status = 200,
-	previousHash, fail
+	previousHash, fail, failChunkAt, storedSources = new Map()
 } = {}) {
 	const requests = [], upserts = [], chunks = [], deleted = [];
 	const api = {
@@ -31,15 +31,23 @@ async function sync({
 			upserts.push(params);
 			if (fail === "upsert") throw new Error("Write failed");
 			if (fail === "missingId") return {};
-			return params.contentHashOrTimestamp === previousHash ? null : { knowledgeSourceId: "source-" + upserts.length };
+			const stored = storedSources.get(params.externalIdentifier);
+			if (params.contentHashOrTimestamp === (stored?.contentHashOrTimestamp ?? previousHash)) return null;
+			const knowledgeSourceId = "source-" + upserts.length;
+			// Persist the fingerprint before chunk ingestion, just as a new source can.
+			storedSources.set(params.externalIdentifier, { ...params, knowledgeSourceId });
+			return { knowledgeSourceId };
 		},
 		async createKnowledgeChunk(params) {
 			chunks.push(params);
-			if (fail === "chunk") throw new Error("Chunk failed");
+			if (chunks.length === failChunkAt) throw new Error("Chunk failed");
 		},
 		async deleteKnowledgeSource(params) {
 			deleted.push(params.knowledgeSourceId);
 			if (fail === "delete") throw new Error("Delete failed");
+			for (const [key, stored] of storedSources) {
+				if (stored.knowledgeSourceId === params.knowledgeSourceId) storedSources.delete(key);
+			}
 		}
 	};
 	const previous = axios.defaults.adapter;
@@ -364,16 +372,49 @@ test("Incomplete or failed imports preserve prior sources, and failed cleanup st
 	assert.ok(partial.error);
 	assert.equal(partial.upserts.length, 1);
 	assert.deepEqual(partial.deleted, []);
-	for (const fail of ["upsert", "missingId", "chunk"]) {
+	for (const fail of ["upsert", "missingId"]) {
 		const failed = await sync({ fail, sources });
 		assert.ok(failed.error);
-		assert.doesNotMatch(failed.error.message, /Write failed|Chunk failed/);
+		assert.doesNotMatch(failed.error.message, /Write failed/);
 		assert.deepEqual(failed.deleted, []);
 	}
 	const cleanup = await sync({ fail: "delete", sources });
 	assert.ok(cleanup.error);
 	assert.doesNotMatch(cleanup.error.message, /Delete failed/);
 	assert.deepEqual(cleanup.deleted, ["old"]);
+});
+
+test("A failed chunk discards only the incomplete source so an unchanged retry rebuilds it", async () => {
+	const storedSources = new Map();
+	const options = { storedSources, config: { maxChunkCharacters: 500 },
+		detail: () => ({ ...article, answer: "a".repeat(900) }) };
+	const failed = await sync({ ...options, sources: [source("unrelated")], failChunkAt: 2 });
+	assert.match(failed.error?.message ?? "", /article 123 chunk 2\/3/);
+	assert.doesNotMatch(failed.error.message, /Chunk failed/);
+	assert.deepEqual(failed.deleted, ["source-1"]);
+	assert.equal(storedSources.size, 0);
+
+	const retry = await sync(options);
+	assert.ifError(retry.error);
+	assert.deepEqual(retry.upserts, failed.upserts);
+	assert.deepEqual(retry.chunks.map(chunk => chunk.data.chunkIndex), [0, 1, 2]);
+	const unchanged = await sync(options);
+	assert.ifError(unchanged.error);
+	assert.deepEqual(unchanged.chunks, []);
+});
+
+test("A failed rollback reports the incomplete source and stops before stale cleanup", async () => {
+	const result = await sync({ failChunkAt: 1, fail: "delete", sources: [source("old"), source("prior", prefix() + row.id)] });
+	assert.match(result.error?.message ?? "", /article 123 chunk 1\/1.*incomplete source/i);
+	assert.doesNotMatch(result.error.message, /Chunk failed|Delete failed/);
+	assert.deepEqual(result.deleted, ["source-1"]);
+});
+
+test("A reused source ID cannot receive chunks or be deleted on failure, even for the same article", async () => {
+	const result = await sync({ sources: [source("source-1", prefix() + row.id)], failChunkAt: 1 });
+	assert.match(result.error?.message ?? "", /source ID/i);
+	assert.deepEqual(result.chunks, []);
+	assert.deepEqual(result.deleted, []);
 });
 
 test("A repeated article must belong to every category that returned it, including when list rows lack category IDs", async () => {
@@ -528,6 +569,15 @@ test("Ambiguous Cognigy source IDs cannot authorize deletion of any candidate", 
 		assert.deepEqual(result.deleted, []);
 		assert.ok(result.error);
 	}
+});
+
+test("Category ID ignores a saved path without a root only when descendants are excluded", async () => {
+	const config = { categoryId: "11", includeChildCategories: false };
+	const selected = await resolveArticleScope(tenant, { ...config, categoryPath: "Old / Name" });
+	assert.deepEqual(selected.categoryIds, ["11"]);
+	assert.deepEqual(selected, await resolveArticleScope(tenant, config));
+	await assert.rejects(resolveArticleScope(tenant, { categoryPath: "Old / Name" }), /Category Path/);
+	await assert.rejects(resolveArticleScope(tenant, { categoryId: "11", categoryPath: "Old / Name" }), /Include Child Categories/);
 });
 
 test("category selections cannot silently broaden or switch to a renamed root", async () => {

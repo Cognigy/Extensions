@@ -1,0 +1,16 @@
+{
+  "defaultSeverity": "error",
+  "rules": {
+    "ban-types": [true, ["Object", "Use object or a specific interface."], ["String", "Use string."], ["Number", "Use number."]],
+    "curly": [true, "ignore-same-line"],
+    "no-debugger": true,
+    "no-duplicate-imports": true,
+    "no-eval": true,
+    "no-shadowed-variable": true,
+    "no-trailing-whitespace": true,
+    "no-var-keyword": true,
+    "prefer-const": true,
+    "semicolon": [true, "always"],
+    "triple-equals": [true, "allow-null-check"]
+  }
+}

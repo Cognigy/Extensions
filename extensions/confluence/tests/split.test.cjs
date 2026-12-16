@@ -3,11 +3,21 @@ const assert = require("node:assert/strict");
 const { splitSection } = require("../build/knowledge-connectors/helper/split");
 
 test("Keep complete paragraphs, lines and words together when they fit", () => {
+	assert.deepEqual(splitSection("hello world", 5, 2), ["hello", "world"]);
+	assert.deepEqual(splitSection("\thello\t world", 5, 2), ["hello", "world"]);
+	assert.deepEqual(splitSection("first\nlater", 5, 2), ["first", "later"]);
+	assert.deepEqual(splitSection("abc abc abc abc", 7, 2), [
+		"abc abc",
+		"abc abc",
+	]);
+	assert.deepEqual(splitSection("a\n\nb\n\nc\n\nd", 4, 2), [
+		"a\n\nb",
+		"c\n\nd",
+	]);
 	const sections = "Alpha beta\n\nGamma\nDelta\n\nZeta";
-	assert.deepEqual(splitSection(sections, 12, 4), [
+	assert.deepEqual(splitSection(sections, 12, 3), [
 		"Alpha beta",
-		"Gamma",
-		"Delta",
+		"Gamma\nDelta",
 		"Zeta",
 	]);
 	assert.deepEqual(splitSection(sections, 13, 3), [
@@ -43,4 +53,10 @@ test("Reject impossible headings and stop splitting when the source limit is rea
 		/Too many chunks/,
 	);
 	assert.equal(splitSection("x".repeat(2000), 2, 1000).length, 1000);
+	const words = Array(1000).fill("hello");
+	assert.deepEqual(splitSection(words.join(" "), 5, 1000), words);
+	assert.throws(
+		() => splitSection([...words, "world"].join(" "), 5, 1000),
+		/Too many chunks/,
+	);
 });

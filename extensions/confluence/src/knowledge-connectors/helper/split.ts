@@ -1,7 +1,7 @@
 import { ConfluenceError } from "../../client";
 import { SourceChunkLimitError } from "./chunkLimits";
 
-// Keep separators with the following text until the chunk boundary is fixed.
+// Count separators between units in a chunk, never across chunk boundaries.
 // Only descend into smaller units when a paragraph, line or word won't fit.
 // Iterating over boundaries avoids allocating one string per character.
 export function splitSection(
@@ -43,17 +43,18 @@ export function splitSection(
 		let pending = 0;
 		let start = 0;
 		while (start < value.length) {
-			const next = value.indexOf(delimiter, start + 1);
+			const next = value.indexOf(delimiter, start);
 			const end = next < 0 ? value.length : next;
-			if (end - pending > capacity || end - start >= capacity) {
+			const nextStart = next < 0 ? end : end + delimiter.length;
+			if (end - pending > capacity) {
 				emit(value.slice(pending, start));
 				pending = start;
 			}
-			if (end - start >= capacity) {
-				partition(value.slice(start, end), level + 1);
-				pending = end;
+			if (end - start > capacity) {
+				partition(value.slice(start, end).trim(), level + 1);
+				pending = nextStart;
 			}
-			start = end;
+			start = nextStart;
 		}
 		emit(value.slice(pending));
 	}

@@ -20,11 +20,11 @@
   "license": "MIT",
   "dependencies": {
     "@cognigy/extension-tools": "^0.14.0",
-    "axios": "^0.21.4"
+    "axios": "^0.36.0"
   },
   "devDependencies": {
     "@types/node": "^13.13.15",
-    "typescript": "^3.8.3",
-    "tslint": "^5.16.0"
+    "tslint": "^5.16.0",
+    "typescript": "^4.9.5"
   }
 }

@@ -17,13 +17,13 @@
   "license": "MIT",
   "dependencies": {
     "@cognigy/extension-tools": "^0.13.0",
-    "tslint": "^6.1.2",
     "node-sp-auth": "^2.5.7",
     "request": "^2.88.0",
     "request-promise": "^4.2.4"
   },
   "devDependencies": {
     "@types/node": "^13.13.15",
+    "tslint": "^6.1.2",
     "typescript": "^3.8.3"
   }
 }

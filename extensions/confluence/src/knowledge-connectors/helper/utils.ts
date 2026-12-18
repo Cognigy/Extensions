@@ -1,174 +1,163 @@
 import { createHash } from "node:crypto";
 import type { IKnowledge } from "@cognigy/extension-tools";
-import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { type Client, invalid, malformed } from "../../client";
+import type { PageLabels } from "../../labels";
+import { listUnique } from "../../pagination";
 import type {
 	ConfluenceGetPageBodyFormatStorageResponse,
 	ConfluenceGetPageDescendantsResponse,
 	ConfluenceGetPageResponse,
 } from "../types";
+import { MAX_SOURCE_CHUNKS } from "./chunkLimits";
 import { ConfluenceDataParser } from "./confluenceParser";
-
-// Headings less than and equal to this level create new chunks
-// (H1,H2 -> new chunks; H3+ -> continue chunk)
-const TARGET_HEADING_LEVEL = 2;
-const MAX_CHUNK_SIZE = 2000; // Define a maximum chunk size in characters
-const MAX_DEPTH = 5;
-const MAX_LIMIT = 250;
+import { type Selection, searchWithLabels } from "./labelSelection";
+import { cloudSite } from "./space";
+import { splitSection } from "./split";
 
 export type ChunkContent = Pick<
 	IKnowledge.CreateKnowledgeChunkParams,
 	"text" | "data"
 >;
-export type auth = { username: string; password: string };
+type Descendant = ConfluenceGetPageDescendantsResponse["results"][number];
+export interface Page {
+	id: string;
+	title: string;
+	site?: string;
+	spaceId?: string;
+}
+const MAX_CHUNK_SIZE = 2000;
+const MAX_DEPTH = 5;
+const MAX_LIMIT = 250;
 
-/**
- * Fetch list of pages using a Confluence Rest API endpoint and
- * returns a list of page ids and titles.
- */
-export const getPages = async (
-	baseUrl: string,
+export async function getPages(
+	client: Client,
 	url: URL,
-	auth: auth,
 	descendants: boolean,
-): Promise<{ id: string; title: string }[]> => {
-	// Match 'pages/<id>' or 'folder/<id>' in the URL
-	const pageMatch = url.pathname.match(/pages\/(\d+)/);
-	const folderMatch = url.pathname.match(/folder\/(\d+)/);
-	const pageId = pageMatch?.[1] ?? "";
-	const folderId = folderMatch?.[1] ?? "";
-	if (!pageId && !folderId)
-		throw new Error(
-			"Invalid Confluence URL: Must contain either a page ID or folder ID",
+	depth = MAX_DEPTH,
+	selection?: Selection,
+): Promise<Page[]> {
+	if (!Number.isInteger(depth) || depth < 1 || depth > MAX_DEPTH)
+		invalid("Maximum Depth must be an integer from 1 to 5.");
+	const match = url.pathname.match(/\/(pages|folder|folders)\/(\d+)(?:\/|$)/);
+	if (!match)
+		invalid(
+			"The original Confluence URL must contain a numeric page ID or folder ID.",
 		);
-
-	const pages: { id: string; title: string }[] = [];
-	if (pageId) {
-		const apiUrl = `${baseUrl}/wiki/api/v2/pages/${pageId}`;
-		const data = await fetchData<ConfluenceGetPageResponse>(apiUrl, auth);
-		pages.push({ id: pageId, title: data.title });
+	const isPage = match[1] === "pages";
+	const id = match[2];
+	const path = `/wiki/api/v2/${isPage ? "pages" : "folders"}/${id}`;
+	const pages = new Map<string, Page>();
+	if (isPage && !selection) {
+		const { data } = await client.get<ConfluenceGetPageResponse>(path);
+		if (data?.id !== id || typeof data.title !== "string" || !data.title.trim())
+			malformed("Missing or mismatched parent page metadata.");
+		pages.set(id, { id, title: data.title });
 	}
-
-	// Get all child pages under the parent page or folder
-	if (descendants || folderId) {
-		const param = `?depth=${MAX_DEPTH}&limit=${MAX_LIMIT}`;
-		let apiUrl =
-			folderId === ""
-				? `${baseUrl}/wiki/api/v2/pages/${pageId}/descendants${param}`
-				: `${baseUrl}/wiki/api/v2/folders/${folderId}/descendants${param}`;
-		do {
-			const data = await fetchData<ConfluenceGetPageDescendantsResponse>(
-				apiUrl,
-				auth,
-			);
-			if (data.results) {
-				pages.push(
-					...data.results
-						.filter((item: any) => item.type === "page")
-						.map((item: any) => ({ id: item.id, title: item.title })),
-				);
-			}
-			apiUrl = data._links?.next ? `${baseUrl}${data._links.next}` : "";
-		} while (apiUrl);
-	}
-	return pages;
-};
-
-/**
- * Fetch detail data for given Confluence page using Confluence Rest API and
- * convert the data into chunks
- */
-export const getPageChunks = async (
-	baseUrl: string,
-	auth: auth,
-	pageId: string,
-	sourceName: string,
-): Promise<ChunkContent[]> => {
-	const result: ChunkContent[] = [];
-	try {
-		const apiUrl = `${baseUrl}/wiki/api/v2/pages/${pageId}?body-format=storage`;
-		const data = await fetchData<ConfluenceGetPageBodyFormatStorageResponse>(
-			apiUrl,
-			auth,
+	if (descendants || !isPage) {
+		const params = new URLSearchParams({
+			depth: String(depth),
+			limit: String(MAX_LIMIT),
+		});
+		const list = await listUnique<Descendant>(
+			client,
+			`${path}/descendants`,
+			params,
+			{ complete: true },
+			(item) => {
+				if (typeof item.type !== "string" || !item.type.trim())
+					malformed("Missing descendant type.");
+				if (
+					item.type === "page" &&
+					(typeof item.title !== "string" || !item.title.trim())
+				)
+					malformed("Missing descendant page title.");
+			},
 		);
-		const xhtml = data.body.storage.value;
-		const webLink = data._links.webui;
-
-		// Parse the xhtml data and get headings data containing title, heading hierarchy and content
-		const parser = new ConfluenceDataParser(
-			xhtml,
-			sourceName,
-			TARGET_HEADING_LEVEL,
-		);
-		const headingsData = await parser.parse();
-		for (const heading of headingsData) {
-			const title = `${sourceName}\n${heading.hierarchy}`;
-			const chunks = await splitTextIntoChunks(
-				heading.content,
-				MAX_CHUNK_SIZE - title.length - 1,
-			);
-			result.push(
-				...chunks.map((chunk) => ({
-					text: `${title}\n${chunk.trim()}`,
-					data: {
-						heading: heading.title,
-						url: `${baseUrl}/wiki${webLink}`,
-					},
-				})),
-			);
+		for (const { item } of list.rows) {
+			if (item.type === "page" && !pages.has(item.id))
+				pages.set(item.id, { id: item.id, title: item.title });
 		}
-	} catch (error) {
-		throw new Error(
-			`Error processing Confluence source, with page Id: ${pageId}: ${error}`,
+	}
+	if (selection) {
+		const ids = [...pages.keys()];
+		if (isPage) ids.unshift(id);
+		return searchWithLabels(client, selection, { ids });
+	}
+	return [...pages.values()];
+}
+
+export async function readPage(
+	client: Client,
+	page: Page,
+	site: string | undefined,
+	includeLabels: boolean,
+) {
+	const params = new URLSearchParams({ "body-format": "storage" });
+	if (includeLabels) params.set("include-labels", "true");
+	const { data } = await client.get<
+		ConfluenceGetPageBodyFormatStorageResponse & { labels?: PageLabels }
+	>(`/wiki/api/v2/pages/${page.id}`, params);
+	const xhtml = data?.body?.storage?.value;
+	const web = data?._links?.webui;
+	// Recheck space inventory after the listing, before any text or attachment writes.
+	if (
+		data?.status !== "current" ||
+		data.id !== page.id ||
+		(page.spaceId && data.spaceId !== page.spaceId)
+	)
+		malformed("Page ID, space or current status changed during import.");
+	if (typeof xhtml !== "string" || typeof web !== "string" || !web.trim())
+		malformed(`Invalid page content or link for page ${page.id}.`);
+	// A gateway is for API calls, never for end-user citations.
+	const origin = site ?? page.site ?? cloudSite(data._links.base, web);
+	if (!origin)
+		invalid(
+			"Missing site URL. Supply the original Confluence site in Confluence URL.",
 		);
+	const path = new URL(web, origin).pathname;
+	const query = path.endsWith("/viewpage.action") ? `?pageId=${page.id}` : "";
+	const url =
+		origin +
+		(path.startsWith("/wiki/") ? path : `/wiki/${path.replace(/^\/+/, "")}`) +
+		query;
+	return { xhtml, url, labels: data.labels };
+}
+
+export async function getPageChunks(
+	page: Page,
+	{ xhtml, url }: { xhtml: string; url: string },
+): Promise<ChunkContent[]> {
+	const headings = new ConfluenceDataParser(xhtml, page.title, 2).parse();
+	const result: ChunkContent[] = [];
+	for (const heading of headings) {
+		const title = `${page.title}\n${heading.hierarchy}`;
+		const chunkSize = MAX_CHUNK_SIZE - title.length - 1;
+		if (chunkSize < 1)
+			malformed(`Heading exceeds the maximum chunk size on page ${page.id}.`);
+		const chunks = splitSection(
+			heading.content,
+			chunkSize,
+			MAX_SOURCE_CHUNKS - result.length,
+		);
+		for (const chunk of chunks) {
+			result.push({
+				text: `${title}\n${chunk.trim()}`,
+				data: { heading: heading.title, url },
+			});
+		}
 	}
 	return result;
-};
+}
 
-/**
- * Calculates a SHA-256 hash from an array of chunks.
- */
-export const calculateContentHash = (chunks: ChunkContent[]): string => {
+export function calculateContentHash(
+	chunks: ChunkContent[],
+	name: string,
+	tags: string[],
+): string {
+	// Hash structured records so different chunk boundaries, citations or tags are detected.
 	const hash = createHash("sha256");
-	chunks.forEach((c) => {
-		hash.update(c.text);
-	});
+	hash.update(JSON.stringify([name, [...tags].sort()]));
+	for (const chunk of chunks)
+		hash.update(JSON.stringify([chunk.text, chunk.data]));
 	return hash.digest("hex");
-};
-
-/**
- * Fetches data from a given URL with the specified username and password.
- */
-export const fetchData = async <T = any>(
-	url: string,
-	auth: auth,
-): Promise<T> => {
-	const authHeader = Buffer.from(`${auth.username}:${auth.password}`).toString(
-		"base64",
-	);
-	const response = await fetch(url, {
-		method: "GET",
-		headers: {
-			"Content-Type": "application/json",
-			Authorization: `Basic ${authHeader}`,
-		},
-	});
-	if (!response.ok)
-		throw new Error(
-			`Failed to fetch data, status: ${response.status} ${response.statusText}`,
-		);
-	return await response.json();
-};
-
-/**
- * Splits the given text into chunks of a specified maximum size.
- */
-export async function splitTextIntoChunks(
-	text: string,
-	maxChunkSize: number,
-): Promise<string[]> {
-	const textSplitter = new RecursiveCharacterTextSplitter({
-		chunkSize: maxChunkSize,
-		chunkOverlap: 0,
-	});
-	return await textSplitter.splitText(text);
 }

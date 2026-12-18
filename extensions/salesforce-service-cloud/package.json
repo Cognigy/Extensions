@@ -28,7 +28,6 @@
 	},
 	"dependencies": {
 		"@cognigy/extension-tools": "^0.13.0",
-		"axios": "^0.36.0",
-		"jsforce": "^1.9.3"
+		"axios": "^0.36.0"
 	}
 }

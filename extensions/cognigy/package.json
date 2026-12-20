@@ -20,7 +20,7 @@
     "axios": "^0.36.0",
     "juice": "^7.0.0",
     "moment": "^2.29.2",
-    "nodemailer": "^6.4.16"
+    "nodemailer": "^10.6.3"
   },
   "devDependencies": {
     "@types/axios": "^0.14.0",

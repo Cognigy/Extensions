@@ -1,0 +1,46 @@
+{
+  "name": "zoho-desk",
+  "version": "4.0.0",
+  "description": "Zoho Desk ticket workflows and article imports. Knowledge synchronization requires Cognigy 2026.5 or later.",
+  "main": "build/module.js",
+  "scripts": {
+    "transpile": "tsc -p .",
+    "prelint": "eslint src --max-warnings 0 && tslint -c tslint.json -p tsconfig.json",
+    "lint": "tslint -c tslint.json src/**/*.ts",
+    "structure": "node scripts/structure.cjs",
+    "smoke": "node scripts/smoke.js",
+    "prezip": "npm run structure && npm run smoke && npm test",
+    "zip": "tar cfz zoho-desk.tar.gz build/* package.json package-lock.json README.md icon.png",
+    "zip:source": "rm -f zoho-desk-source-v${npm_package_version}.zip && zip -r zoho-desk-source-v${npm_package_version}.zip README.md DEVELOPMENT.md icon.png package.json package-lock.json scripts src tsconfig.json tslint.json eslint.config.cjs",
+    "build": "npm run transpile && npm run lint && npm run zip",
+    "test": "node --test \"scripts/*.test.cjs\""
+  },
+  "keywords": [
+    "cognigy",
+    "extension",
+    "zoho",
+    "desk",
+    "tickets",
+    "knowledge",
+    "articles"
+  ],
+  "author": "PAteam",
+  "license": "MIT",
+  "dependencies": {
+    "@cognigy/extension-tools": "0.17.0",
+    "axios": "^1.22.0",
+    "form-data": "^4.0.6"
+  },
+  "overrides": {
+    "tslint": {
+      "glob": "15.0.5"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "eslint": "^10.17.0",
+    "tslint": "6.1.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

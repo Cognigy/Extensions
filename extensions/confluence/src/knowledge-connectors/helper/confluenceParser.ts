@@ -4,6 +4,14 @@
 
 import TurndownService from "turndown";
 
+// Confluence storage is XHTML. HTML parsers otherwise discard code and link text
+// in CDATA sections. Keep their contents literal, including embedded HTML.
+export function normalizeStorage(html: string): string {
+	return html.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, value: string) =>
+		value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+	);
+}
+
 interface HeadingData {
 	title: string;
 	hierarchy: string;
@@ -48,6 +56,7 @@ export class ConfluenceDataParser {
 			linkReferenceStyle: "full", // Full reference links
 			blankReplacement: this.handleEmptyNode.bind(this),
 		});
+		this.turndownService.remove(["script", "style", "noscript", "template"]);
 		this.addConfluenceRules();
 	}
 
@@ -121,12 +130,16 @@ export class ConfluenceDataParser {
 		return "";
 	}
 
+	public toMarkdown(): string {
+		return this.turndownService.turndown(normalizeStorage(this.html));
+	}
+
 	/**
 	 * Parses the HTML content and converts the confluence specific elements into a structured format.
 	 * @returns An array of HeadingData objects, each containing the title, hierarchy, and content of a section.
 	 */
 	public parse(): HeadingData[] {
-		const fullMarkdown = this.turndownService.turndown(this.html);
+		const fullMarkdown = this.toMarkdown();
 		const lines = fullMarkdown.split("\n");
 		const result: HeadingData[] = [];
 		let currentContent = "";

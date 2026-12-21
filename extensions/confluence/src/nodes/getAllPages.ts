@@ -1,149 +1,148 @@
+import { ConfluenceError, malformed } from "../client";
+import { type Links, listUnique } from "../pagination";
 import {
-	createNodeDescriptor,
-	type INodeFunctionBaseParams,
-} from "@cognigy/extension-tools";
-import { fetchData } from "../knowledge-connectors/helper/utils";
+	type ContentOptions,
+	contentFields,
+	contentOf,
+	filterFields,
+	fits,
+	flowNode,
+	isSavedListing,
+	limitField,
+	limitOf,
+	pageCql,
+	spaceField,
+	spaceKeys,
+	webLink,
+} from "./common";
+import { pageContent } from "./pageContent";
 
-export interface IGetAllPagesParams extends INodeFunctionBaseParams {
-	config: {
-		connection: {
-			domain: string;
-			email: string;
-			key: string;
-		};
-		space: string;
-		storeLocation: string;
-		contextKey: string;
-		inputKey: string;
-	};
-}
-
-interface IResultPage {
+export interface Page {
 	id: string;
-	type: string;
-	status: string;
 	title: string;
+	status?: string;
+	type?: string;
+	spaceId?: string;
+	space?: { key?: string };
+	body?: { storage?: { value: string } };
+	_links?: Links;
+}
+export interface PageResult {
+	id: string;
+	title: string;
+	status?: string;
+	type: string;
 	webLink: string;
-	htmlBody: string;
+	spaceId?: string;
+	htmlBody?: string;
+	textBody?: string;
+	markdownBody?: string;
+	contentTruncated?: boolean;
 }
 
-export const getAllPagesNode = createNodeDescriptor({
+const bodyKeys = {
+	html: "htmlBody",
+	plainText: "textBody",
+	markdown: "markdownBody",
+} as const;
+
+export function omitContent(page: PageResult): void {
+	delete page.htmlBody;
+	delete page.textBody;
+	delete page.markdownBody;
+	page.contentTruncated = true;
+}
+
+export function asPage(
+	page: Page,
+	links: Links | undefined,
+	origin: string,
+	space: string | undefined,
+	content: ContentOptions | undefined,
+): PageResult {
+	const key = page.space?.key || space;
+	const fallback = key
+		? `/wiki/spaces/${encodeURIComponent(key)}/pages/${page.id}`
+		: `/wiki/pages/viewpage.action?pageId=${page.id}`;
+	const item: PageResult = {
+		id: page.id,
+		type: page.type || "page",
+		status: page.status,
+		title: page.title,
+		webLink: webLink(page._links, links, origin, fallback),
+	};
+	if (content) {
+		const { value, truncated } = pageContent(page, content);
+		if (value !== undefined) item[bodyKeys[content.format]] = value;
+		if (truncated) item.contentTruncated = true;
+	}
+	return item;
+}
+
+export const getAllPagesNode = flowNode({
 	type: "getAllPages",
-	defaultLabel: "Get All Pages",
-	preview: {
-		key: "space",
-		type: "text",
-	},
+	name: "Get All Pages",
+	key: "confluence.pages",
+	preview: "space",
 	fields: [
-		{
-			key: "connection",
-			label: "Confluence Connection",
-			type: "connection",
-			params: {
-				connectionType: "confluence",
-				required: true,
-			},
-		},
-		{
-			key: "space",
-			label: "Space Key",
-			description: "The key of the Confluence space, such as COG",
-			type: "cognigyText",
-			params: {
-				required: true,
-			},
-		},
-		{
-			key: "storeLocation",
-			type: "select",
-			label: "Where to store the result",
-			defaultValue: "input",
-			params: {
-				options: [
-					{
-						label: "Input",
-						value: "input",
-					},
-					{
-						label: "Context",
-						value: "context",
-					},
-				],
-				required: true,
-			},
-		},
-		{
-			key: "inputKey",
-			type: "cognigyText",
-			label: "Input Key to store Result",
-			defaultValue: "confluence.pages",
-			condition: {
-				key: "storeLocation",
-				value: "input",
-			},
-		},
-		{
-			key: "contextKey",
-			type: "cognigyText",
-			label: "Context Key to store Result",
-			defaultValue: "confluence.pages",
-			condition: {
-				key: "storeLocation",
-				value: "context",
-			},
-		},
+		spaceField(true),
+		...filterFields("id"),
+		limitField(),
+		...contentFields(true),
 	],
-	sections: [
-		{
-			key: "storage",
-			label: "Storage Option",
-			defaultCollapsed: true,
-			fields: ["storeLocation", "inputKey", "contextKey"],
-		},
-	],
-	form: [
-		{ type: "field", key: "connection" },
-		{ type: "field", key: "space" },
-		{ type: "section", key: "storage" },
-	],
-	appearance: {
-		color: "#0052CC",
-	},
-	function: async ({ cognigy, config }: IGetAllPagesParams) => {
-		const { api } = cognigy;
-		const { space, connection, storeLocation, contextKey, inputKey } = config;
-		const { domain, email, key } = connection;
-
-		try {
-			const response = await fetchData(
-				`${domain}/wiki/rest/api/content?type=page&spacekey=${space}&start=0&limit=99999&expand=body.storage`,
-				{ username: email, password: key },
+	async run(client, config, report) {
+		const keys = spaceKeys(config.space, true);
+		report.spaceKeys = keys;
+		const content = contentOf(config, true);
+		// 6.0 used the content endpoint for one space. Follow continuations
+		// safely instead of requesting an unbounded page in one response.
+		const saved = keys.length === 1 && isSavedListing(config);
+		const params = new URLSearchParams(
+			saved
+				? { type: "page", spacekey: keys[0], start: "0" }
+				: { cql: pageCql(keys, config) },
+		);
+		if (content) params.set("expand", "body.storage");
+		const list = await listUnique<Page>(
+			client,
+			saved ? "/wiki/rest/api/content" : "/wiki/rest/api/content/search",
+			params,
+			{ limit: saved ? 100 : limitOf(config) },
+			(page) => {
+				if (typeof page.title !== "string") malformed("Missing page title.");
+			},
+		);
+		const result: PageResult[] = [];
+		report.hasMore = list.hasMore;
+		for (const { item, links } of list.rows) {
+			const page = asPage(
+				item,
+				links,
+				client.base,
+				keys.length === 1 ? keys[0] : undefined,
+				content,
 			);
-
-			// Clean up the result
-			const results: IResultPage[] = [];
-			response.results.forEach((page: any) => {
-				results.push({
-					id: page.id,
-					type: page.type,
-					status: page.status,
-					title: page.title,
-					webLink: `${domain}/wiki/spaces/${space}/pages/${page.id}`,
-					htmlBody: page.body.storage.value,
-				});
-			});
-
-			if (storeLocation === "context") {
-				api.addToContext(contextKey, results, "simple");
-			} else {
-				api.addToInput(inputKey, results);
-			}
-		} catch (error) {
-			if (storeLocation === "context") {
-				api.addToContext(contextKey, error.message, "simple");
-			} else {
-				api.addToInput(inputKey, error.message);
+			if (saved && !client.gateway)
+				page.webLink = new URL(
+					`/wiki/spaces/${encodeURIComponent(keys[0])}/pages/${page.id}`,
+					client.base,
+				).href;
+			result.push(page);
+			if (content && !fits(result)) omitContent(page);
+			if (page.contentTruncated) report.truncated = true;
+			if (!fits(result)) {
+				result.pop();
+				if (!result.length)
+					throw new ConfluenceError(
+						"size",
+						"Even the first page metadata exceeds the output limit.",
+					);
+				report.truncated = true;
+				report.hasMore = true;
+				break;
 			}
 		}
+		report.resultCount = result.length;
+		return result;
 	},
 });

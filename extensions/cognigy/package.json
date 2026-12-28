@@ -18,9 +18,9 @@
   "dependencies": {
     "@cognigy/extension-tools": "^0.13.0",
     "axios": "^0.36.0",
-    "juice": "^7.0.0",
+    "juice": "^12.3.0",
     "moment": "^2.29.2",
-    "nodemailer": "^6.4.16"
+    "nodemailer": "^11.4.1"
   },
   "devDependencies": {
     "@types/axios": "^0.14.0",

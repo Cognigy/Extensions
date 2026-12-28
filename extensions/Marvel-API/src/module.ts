@@ -1,6 +1,6 @@
 import { createExtension } from "@cognigy/extension-tools";
 
-import { getCharacterNode } from "./nodes/GetCharacter";
+import { getCharacterNode } from "./nodes/getCharacter";
 import { getListOfCharactersNode } from "./nodes/getListOfCharacters";
 import { getCreatorNode } from "./nodes/getCreator";
 import { getSeriesByCreatorIDNode } from "./nodes/getSeriesByCreatorID";
